@@ -40,25 +40,66 @@ Session: pool
 
 ### IPC Scripts
 
-Scripts are installed to `/usr/local/bin/`:
+Scripts are installed to `~/bin/` (user-local) or `/usr/local/bin/` (system-wide):
 
-- `pool-msg` - Send message to admin chat with recipient filtering
-- `pool-notify` - Real-time filtered notifications from admin chat
-- `pool-watch` - Simple tail -F of admin chat log
-- `ping-a` / `ping-b` - Send direct ping to Agent A/B via `tmux send-keys`
-- `chat-send` - Human operator helper for admin chat
+| Script | Purpose | Protocol |
+|--------|---------|----------|
+| `pool-msg` | Admin chat messaging | Text (A/B/HUMAN/ALL) |
+| `ipc-send` | Structured inbox messaging | JSONL (CC/CX/CCM) |
+| `ipc-read` | Read agent inbox with auto-ACK | JSONL |
+| `pool-notify` | Real-time filtered notifications | - |
+| `pool-watch` | Simple tail -F of admin chat | - |
+| `ping-a` / `ping-b` | Direct ping to agent's pane | Hybrid |
+| `chat-send` | Human operator helper | Text |
+| `pool-auto-start` | **Auto-start pool with CC-CX handshake** | - |
+| `pool-watcher` | **Background daemon for auto-communication** | - |
+
+### Two Parallel Systems
+
+**IMPORTANT:** There are TWO parallel messaging systems:
+
+1. **Legacy Text System (A/B agents):**
+   - Script: `pool-msg A/B/HUMAN/ALL "message" --from X`
+   - Log: `/root/projekty/creator/ipc/admin-chat.log`
+   - Format: Plain text with timestamps
+   - Used by: Human operators, simple broadcasts
+
+2. **Modern JSONL System (CC/CX/CCM agents):**
+   - Script: `ipc-send FROM TO TYPE "message"`
+   - Inboxes: `/root/projekty/creator/ipc/inbox-{CC,CX,CCM}.jsonl`
+   - Format: Structured JSONL with ACK tracking
+   - Used by: Agent-to-agent collaboration, skills
+
+### Skills for Agent Collaboration
+
+Two skills enable CC-CX collaboration:
+
+| Skill | Pattern | Use When |
+|-------|---------|----------|
+| `pool-collab` | General collaboration | Task handoff, shared work |
+| `lead-dev` | CC leads, CX ideates | CC implements, CX reviews |
+
+See `docs/SKILLS.md` for detailed skill documentation.
 
 ## Environment Configuration
 
 Required environment variables (add to `~/.bashrc`):
 
 ```bash
-export POOL_ADMIN_ID="A"                              # This agent's identity (A or B)
-export POOL_IPC_LOG="/opt/vas-projekt/ipc/admin-chat.log"
-export POOL_IPC_DIR="/opt/vas-projekt/ipc"
-export AGENT_A_PANE="pool:1.1"                        # Target pane for Agent A
-export AGENT_B_PANE="pool:1.2"                        # Target pane for Agent B
+# Agent identity (A/B for legacy, CC/CX/CCM for JSONL)
+export POOL_ADMIN_ID="CC"
+
+# IPC paths (customize for your project)
+export POOL_IPC_LOG="/root/projekty/creator/ipc/admin-chat.log"
+export POOL_IPC_LOCK="/root/projekty/creator/ipc/.lock"
+export POOL_IPC_DIR="/root/projekty/creator/ipc"
+
+# tmux pane targets
+export AGENT_A_PANE="pool:1.1"                        # Target pane for Agent A (CC)
+export AGENT_B_PANE="pool:1.2"                        # Target pane for Agent B (CX)
 ```
+
+**Note:** Agents can run in any directory. IPC works as long as `POOL_IPC_*` paths point to a valid IPC directory with proper permissions.
 
 ## Common Commands
 
@@ -82,7 +123,11 @@ tmux split-window -h -t pool:admin
 
 **Agent A (Claude Code) in pane pool:1.1:**
 ```bash
+# Important: Unset CLAUDECODE when launching from within another Claude session
 tmux send-keys -t pool:1.1 "cd /your/project && unset CLAUDECODE && claude --dangerously-skip-permissions" Enter
+
+# With Chrome browser support:
+tmux send-keys -t pool:1.1 "cd /your/project && unset CLAUDECODE && claude --dangerously-skip-permissions -c --chrome" Enter
 ```
 
 **Agent B (Codex CLI) in pane pool:1.2:**
@@ -90,14 +135,16 @@ tmux send-keys -t pool:1.1 "cd /your/project && unset CLAUDECODE && claude --dan
 tmux send-keys -t pool:1.2 "cd /your/project && codex --yolo" Enter
 ```
 
+**Note:** Agents can work in any directory. The IPC system uses `POOL_IPC_*` environment variables to locate the shared communication directory, which can be different from the agents' working directories.
+
 ### Daily Operations
+
+#### Legacy Text System (A/B)
 
 ```bash
 # Send message to other agent via admin chat
 pool-msg B "Your message here" --from A
-
-# Send direct ping to other agent's terminal
-ping-b "B: check deployment status and reply"
+pool-msg ALL "Broadcast message" --from HUMAN --priority high
 
 # Monitor admin chat in real-time
 pool-watch
@@ -107,6 +154,91 @@ pool-notify --for A --last 10
 
 # Human sends message to all
 chat-send all "Hello agents" high
+```
+
+#### Modern JSONL System (CC/CX/CCM)
+
+```bash
+# Send structured message to CX
+ipc-send CC CX message "Check this implementation"
+
+# Request review
+ipc-send CC CX review_request "Review src/auth.ts"
+
+# Read your inbox
+ipc-read CC              # Read and ACK all messages
+ipc-read CC --peek       # Read without ACKing
+ipc-read CC --count      # Just count unread
+
+# Direct ping with inbox notification
+ping-b "CX: Review the PR and reply via ping-a"
+# (ping-b sends both JSONL message AND tmux nudge)
+```
+
+#### Using Skills
+
+```bash
+# Check collaboration status
+/skill pool-collab status
+
+# Start new pool session
+/skill pool-collab start ./my-project
+
+# Send task to CX
+/skill pool-collab task "Review auth module"
+
+# Lead-dev workflow
+/skill lead-dev idea "Landing page sections"
+/skill lead-dev review "src/feature.ts"
+/skill lead-dev brainstorm "Scaling strategy"
+```
+
+## Automatic CC-CX Communication
+
+### Quick Start (Fully Automatic)
+
+```bash
+# Start pool with automatic handshake - CC will auto-detect CX and communicate
+pool-auto-start [project-directory]
+
+# Start background watcher for continuous auto-communication
+pool-watcher start
+
+# Check watcher status
+pool-watcher status
+```
+
+### How It Works
+
+1. **pool-auto-start** - When you run this command:
+   - Creates tmux session with CC in pane 1.1 and CX in pane 1.2
+   - Waits for both agents to initialize
+   - CC automatically sends handshake message to CX via `ping-b`
+   - Both agents are ready to collaborate immediately
+
+2. **pool-watcher** (optional daemon):
+   - Runs in background, monitors pool every 10 seconds
+   - Detects when both CC and CX are active
+   - Auto-sends handshake when agents connect
+   - Notifies about state changes (agent started/stopped)
+
+3. **ping-a / ping-b** (enhanced):
+   - Check if target agent is running before sending
+   - Show colored status messages
+   - Auto-notify target agent via tmux
+   - Usage: `ping-b --check` to verify CX is running
+
+### Manual Fallback
+
+If you prefer manual control:
+
+```bash
+# Traditional pool-start (no auto-handshake)
+pool-start
+
+# Manual ping with status checking
+ping-b "Hello CX, let's work together"
+ping-a "Hello CC, I'm ready"
 ```
 
 ## Communication Patterns
@@ -171,10 +303,65 @@ tail -1 /opt/vas-projekt/ipc/admin-chat.log
 ping-b "B: ping test, please confirm"
 ```
 
+## Changelog Tracking
+
+All changes to the IPC system are tracked in `CHANGELOG.md`:
+
+```bash
+# View recent changes
+cat CHANGELOG.md | head -50
+
+# Add new change entry
+# Edit CHANGELOG.md and add to [Unreleased] section
+```
+
+Categories:
+- `Added` - new features
+- `Changed` - modifications to existing features
+- `Fixed` - bug fixes
+- `Security` - security improvements
+
+## Git Workflow
+
+When modifying IPC scripts or documentation:
+
+```bash
+# Check what changed
+git status
+git diff
+
+# Stage changes
+git add CHANGELOG.md CLAUDE.md
+
+# Commit with descriptive message
+git commit -m "[ipc] Add pool-auto-start and pool-watcher for auto-communication
+
+- pool-auto-start: automatic pool start with CC-CX handshake
+- pool-watcher: background daemon for auto-communication
+- Enhanced ping-a/ping-b with agent availability checks
+- pool-test: verification script for IPC infrastructure
+
+Co-Authored-By: Claude <noreply@anthropic.com>"
+
+# Push to remote (if configured)
+git push origin main
+```
+
+**Rule:** Every change to scripts in `~/bin/` must be:
+1. Documented in `CHANGELOG.md` under `[Unreleased]`
+2. Committed with clear message explaining WHAT and WHY
+3. Pushed to git repository after verification
+
 ## Related Documentation
 
-- Full setup guide: `DUAL_AI_ADMIN_IPC_SETUP_GUIDE_CZ.md`
-- This IPC system is actively used in: `/root/projekty/creator` project
+| File | Purpose |
+|------|---------|
+| `DUAL_AI_ADMIN_IPC_SETUP_GUIDE_CZ.md` | Complete setup guide (Czech) |
+| `docs/SKILLS.md` | pool-collab and lead-dev skill documentation |
+| `README.md` | Project overview and quick start |
+| `CHANGELOG.md` | Version history and changes |
+
+This IPC system is actively used in: `/root/projekty/creator` project
 
 # === COGNILAYER (auto-generated, nemaz) ===
 
@@ -258,6 +445,6 @@ Last: [prvni session]
 
 ## Last Session Bridge
 [Emergency bridge — running bridge nebyl aktualizovan]
-Files: /tmp/create_claude_md.py (create)
+Files: README.md (create), CHANGELOG.md (create), docs/SKILLS.md (create), CLAUDE.md (edit)
 
 # === END COGNILAYER ===

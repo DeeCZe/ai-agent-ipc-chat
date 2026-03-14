@@ -7,6 +7,11 @@ Formát je založen na [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- `pool-auto-start` - Automatický start poolu s CC-CX handshake
+- `pool-watcher` - Démon pro sledování a auto-navázání komunikace
+- `pool-test` - Testovací skript pro ověření infrastruktury
+- Vylepšené `ping-a` / `ping-b` s kontrolou dostupnosti cíle
+- Automatická detekce agentů v poolu před odesláním zprávy
 - Git repozitář pro IPC dokumentaci
 - README.md s přehledem architektury
 - CHANGELOG.md pro sledování změn
