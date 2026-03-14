@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# pool-start — Start or restart the dual AI admin pool
+SESSION="pool"
+
+# Default directories
+DEFAULT_CLAUDE_DIR="/root/projekty/creator/src"
+DEFAULT_CODEX_DIR="/root/projekty/creator"
+
+CLAUDE_CMD="claude --dangerously-skip-permissions --chrome"
+CODEX_CMD="codex --yolo"
+
+# Get current directory
+CURRENT_DIR="$(pwd)"
+
+echo "=== Pool Start ==="
+echo ""
+echo "Current directory: $CURRENT_DIR"
+echo ""
+
+# Ask for Claude (CC) directory
+echo "Choose directory for CC (Claude Code):"
+echo "  1) Current directory: $CURRENT_DIR"
+echo "  2) Default: $DEFAULT_CLAUDE_DIR"
+echo "  3) Custom (enter path)"
+echo ""
+read -p "Choice [1/2/3]: " CLAUDE_CHOICE
+
+case "$CLAUDE_CHOICE" in
+    1) CLAUDE_DIR="$CURRENT_DIR" ;;
+    2) CLAUDE_DIR="$DEFAULT_CLAUDE_DIR" ;;
+    3) read -p "Enter path for CC: " CLAUDE_DIR ;;
+    *) echo "Invalid choice, using default"; CLAUDE_DIR="$DEFAULT_CLAUDE_DIR" ;;
+esac
+
+echo ""
+echo "CC will run in: $CLAUDE_DIR"
+echo ""
+
+# Ask for Codex (CX) directory
+echo "Choose directory for CX (Codex):"
+echo "  1) Current directory: $CURRENT_DIR"
+echo "  2) Default: $DEFAULT_CODEX_DIR"
+echo "  3) Same as CC: $CLAUDE_DIR"
+echo "  4) Custom (enter path)"
+echo ""
+read -p "Choice [1/2/3/4]: " CODEX_CHOICE
+
+case "$CODEX_CHOICE" in
+    1) CODEX_DIR="$CURRENT_DIR" ;;
+    2) CODEX_DIR="$DEFAULT_CODEX_DIR" ;;
+    3) CODEX_DIR="$CLAUDE_DIR" ;;
+    4) read -p "Enter path for CX: " CODEX_DIR ;;
+    *) echo "Invalid choice, using default"; CODEX_DIR="$DEFAULT_CODEX_DIR" ;;
+esac
+
+echo ""
+echo "CX will run in: $CODEX_DIR"
+echo ""
+
+# Confirm
+read -p "Start pool with these directories? [Y/n]: " CONFIRM
+if [[ "${CONFIRM:-y}" =~ ^[Nn]$ ]]; then
+    echo "Cancelled"
+    exit 0
+fi
+
+# Verify directories exist
+if [[ ! -d "$CLAUDE_DIR" ]]; then
+    echo "Error: CC directory does not exist: $CLAUDE_DIR"
+    exit 1
+fi
+
+if [[ ! -d "$CODEX_DIR" ]]; then
+    echo "Error: CX directory does not exist: $CODEX_DIR"
+    exit 1
+fi
+
+echo ""
+
+# Kill existing session
+if tmux has-session -t "$SESSION" 2>/dev/null; then
+    echo "Killing existing pool session..."
+    tmux kill-session -t "$SESSION"
+    sleep 2
+fi
+
+# Create session with CLAUDECODE unset (prevents nested session error)
+echo "Creating pool session..."
+tmux new-session -d -s "$SESSION" -n admin -e CLAUDECODE=
+
+# Split into two panes
+tmux split-window -h -t "$SESSION:admin"
+sleep 1
+
+# Start Agent A (Claude) in left pane
+tmux send-keys -t "$SESSION:1.1" "cd $CLAUDE_DIR && $CLAUDE_CMD" Enter
+sleep 3
+
+# Start Agent B (Codex) in right pane
+tmux send-keys -t "$SESSION:1.2" "cd $CODEX_DIR && $CODEX_CMD" Enter
+
+# Wait for both to initialize before returning
+echo "Waiting for agents to initialize..."
+sleep 15
+
+echo ""
+echo "=== Pool started ==="
+echo "  A (Claude): $SESSION:1.1  [$CLAUDE_DIR]"
+echo "  B (Codex):  $SESSION:1.2  [$CODEX_DIR]"
+echo ""
+echo "Commands:"
+echo "  tmux attach -t $SESSION   — pripojit se"
+echo "  pool-watch                — sledovat chat"
+echo "  pool-status               — stav agentu"
+echo "  chat-send all \"msg\"       — poslat zpravu"

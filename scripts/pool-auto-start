@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# pool-auto-start — Start pool with automatic CC-CX handshake
+# Usage: pool-auto-start [project-dir]
+
+SESSION="pool"
+IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+log_info() { echo -e "${BLUE}[INFO]${NC} $1"; }
+log_ok() { echo -e "${GREEN}[OK]${NC} $1"; }
+log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
+log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
+
+# Check if running in tmux already
+if [[ -n "${TMUX:-}" ]]; then
+    log_error "Nepripojuj se k poolu zevnitr tmux. Nejdrive detach:"
+    echo "  Ctrl+B D (detach)"
+    echo "  Pak: pool-auto-start"
+    exit 1
+fi
+
+# Get project directory
+PROJECT_DIR="${1:-$(pwd)}"
+if [[ ! -d "$PROJECT_DIR" ]]; then
+    log_error "Adresar neexistuje: $PROJECT_DIR"
+    exit 1
+fi
+
+cd "$PROJECT_DIR"
+
+log_info "Spoustim pool s automatickou komunikaci CC <-> CX..."
+echo ""
+
+# Check if pool-start exists
+if ! command -v pool-start &>/dev/null; then
+    log_error "pool-start nenalezen. Je ~/bin/ v PATH?"
+    exit 1
+fi
+
+# Kill existing session if running
+if tmux has-session -t "$SESSION" 2>/dev/null; then
+    log_warn "Pool session uz existuje. Restartuji..."
+    tmux kill-session -t "$SESSION"
+    sleep 2
+fi
+
+# Create new pool session (non-interactive for automation)
+log_info "Vytvarim tmux session: $SESSION"
+tmux new-session -d -s "$SESSION" -n admin -e CLAUDECODE=
+tmux split-window -h -t "$SESSION:admin"
+sleep 1
+
+# Directories for agents
+CLAUDE_DIR="$PROJECT_DIR"
+CODEX_DIR="$PROJECT_DIR"
+
+log_info "CC spustim v: $CLAUDE_DIR"
+log_info "CX spustim v: $CODEX_DIR"
+echo ""
+
+# Start CC in left pane (pool:1.1)
+log_info "Startuji CC (Claude Code) v pane pool:1.1..."
+tmux send-keys -t "$SESSION:1.1" "cd $CLAUDE_DIR && claude --dangerously-skip-permissions --chrome" Enter
+
+# Wait for CC to initialize
+log_info "Cekam na inicializaci CC (10s)..."
+sleep 10
+
+# Start CX in right pane (pool:1.2)
+log_info "Startuji CX (Codex) v pane pool:1.2..."
+tmux send-keys -t "$SESSION:1.2" "cd $CODEX_DIR && codex --yolo" Enter
+
+# Wait for CX to initialize
+log_info "Cekam na inicializaci CX (15s)..."
+sleep 15
+
+# Verify both panes are running
+echo ""
+log_info "Kontroluji stav agentu..."
+
+PANE_INFO=$(tmux list-panes -t "$SESSION:admin" -F '#{pane_index}:#{pane_pid}:#{pane_current_command}' 2>/dev/null || echo "")
+
+if [[ -z "$PANE_INFO" ]]; then
+    log_error "Nepodarilo se ziskat info o panech!"
+    exit 1
+fi
+
+# Check pane 1.1 (CC)
+if echo "$PANE_INFO" | grep -q "^1:"; then
+    CC_PID=$(echo "$PANE_INFO" | grep "^1:" | cut -d: -f2)
+    CC_CMD=$(echo "$PANE_INFO" | grep "^1:" | cut -d: -f3)
+
+    if kill -0 "$CC_PID" 2>/dev/null; then
+        log_ok "CC bezi (PID: $CC_PID, cmd: $CC_CMD)"
+    else
+        log_warn "CC proces nebyl nalezen, ale pane existuje"
+    fi
+else
+    log_error "Pane 1.1 (CC) neexistuje!"
+fi
+
+# Check pane 1.2 (CX)
+if echo "$PANE_INFO" | grep -q "^2:"; then
+    CX_PID=$(echo "$PANE_INFO" | grep "^2:" | cut -d: -f2)
+    CX_CMD=$(echo "$PANE_INFO" | grep "^2:" | cut -d: -f3)
+
+    if kill -0 "$CX_PID" 2>/dev/null; then
+        log_ok "CX bezi (PID: $CX_PID, cmd: $CX_CMD)"
+    else
+        log_warn "CX proces nebyl nalezen, ale pane existuje"
+    fi
+else
+    log_error "Pane 1.2 (CX) neexistuje!"
+fi
+
+echo ""
+log_info "Inicializuji automaticke spojeni CC <-> CX..."
+sleep 3
+
+# Send auto-greeting from CC to CX
+HANDSHAKE_MSG="Ahoj CX! Jsem CC (Claude Code). Byl jsem prave spusten v poolu spolu s tebou. Jsem pripraven spolupracovat na ukolech. Pokud mas neco k reseni, napis mi pres ping-a."
+
+log_info "Posilam uvodni zpravu z CC do CX..."
+if command -v ping-b &>/dev/null; then
+    # Use POOL_ADMIN_ID=CC to send as CC
+    POOL_ADMIN_ID="CC" ping-b "$HANDSHAKE_MSG"
+    log_ok "Handshake odeslan!"
+else
+    log_warn "ping-b nenalezen, rucne spust: ping-b \"zprava\""
+fi
+
+# Also send via admin chat for record
+if command -v pool-msg &>/dev/null; then
+    pool-msg ALL "[system] Pool spusten - CC a CX jsou aktivni a propojeni" --from SYSTEM --priority high >/dev/null 2>&1 || true
+fi
+
+echo ""
+echo "========================================="
+log_ok "POOL JE PRIPRAVEN A AUTOMATICKY PROPOJEN!"
+echo "========================================="
+echo ""
+echo "Agenti komunikuji:"
+echo "  CC (Claude) v pool:1.1 - $CLAUDE_DIR"
+echo "  CX (Codex)  v pool:1.2 - $CODEX_DIR"
+echo ""
+echo "Pripojeni k poolu:"
+echo "  tmux attach -t pool"
+echo ""
+echo "Nebo sleduj chat:"
+echo "  pool-watch"
+echo ""
+echo "Pro rucni zpravu CC -> CX:"
+echo "  ping-b \"tvoje zprava\""
+echo ""
+echo "Pro rucni zpravu CX -> CC:"
+echo "  ping-a \"tvoje zprava\""
+echo ""
+
+# Ask if user wants to attach now
+echo -n "Chces se pripojit k poolu ted? [Y/n]: "
+read -r ATTACH_CHOICE
+if [[ ! "${ATTACH_CHOICE:-y}" =~ ^[Nn]$ ]]; then
+    log_info "Pripojuji se k poolu..."
+    tmux attach -t "$SESSION"
+fi

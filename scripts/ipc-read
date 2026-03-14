@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ipc-read — Read JSONL inbox, auto-send ACKs, output messages
+# Usage: ipc-read CC          — read and ACK all unread messages for CC
+#        ipc-read CC --peek   — read without ACKing
+#        ipc-read CC --count  — just count unread messages
+
+IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
+LOCK="${POOL_IPC_LOCK:-$IPC_DIR/.lock}"
+
+WHO="${1:-}"
+MODE="${2:-read}"
+
+[[ -z "$WHO" ]] && { echo "Usage: ipc-read <CC|CX> [--peek|--count]"; exit 1; }
+WHO="${WHO^^}"
+
+INBOX="$IPC_DIR/inbox-${WHO}.jsonl"
+ACK_LOG="$IPC_DIR/acks.jsonl"
+
+# Also check legacy plain text inbox
+LEGACY_INBOX="$IPC_DIR/inbox-${WHO}.txt"
+
+if [[ ! -f "$INBOX" ]] || [[ ! -s "$INBOX" ]]; then
+    # Check legacy inbox
+    if [[ -f "$LEGACY_INBOX" ]] && [[ -s "$LEGACY_INBOX" ]]; then
+        echo "=== Legacy inbox (plain text) ==="
+        cat "$LEGACY_INBOX"
+        if [[ "$MODE" != "--peek" ]]; then
+            > "$LEGACY_INBOX" 2>/dev/null
+        fi
+        exit 0
+    fi
+    [[ "$MODE" == "--count" ]] && echo "0" || echo "(empty)"
+    exit 0
+fi
+
+UNREAD=$(grep -c '"status":"unread"' "$INBOX" 2>/dev/null || echo 0)
+
+if [[ "$MODE" == "--count" ]]; then
+    echo "$UNREAD"
+    exit 0
+fi
+
+# Output messages in readable format
+echo "=== Inbox: $WHO ($UNREAD unread) ==="
+while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    # Parse JSON fields with simple grep/sed (no python dependency)
+    from=$(echo "$line" | grep -oP '"from":"[^"]*"' | cut -d'"' -f4)
+    type=$(echo "$line" | grep -oP '"type":"[^"]*"' | cut -d'"' -f4)
+    body=$(echo "$line" | grep -oP '"body":"[^"]*"' | cut -d'"' -f4)
+    ts=$(echo "$line" | grep -oP '"ts":"[^"]*"' | cut -d'"' -f4 | head -c 19)
+    msg_id=$(echo "$line" | grep -oP '"id":"[^"]*"' | cut -d'"' -f4)
+
+    printf "[%s] %s (%s): %s\n" "$ts" "$from" "$type" "$body"
+
+    # Send ACK if reading (not peeking)
+    if [[ "$MODE" != "--peek" ]]; then
+        ACK_TS=$(TZ='Europe/Prague' date -Iseconds)
+        ACK_JSON=$(printf '{"ts":"%s","msg_id":"%s","from":"%s","acked_by":"%s"}' \
+            "$ACK_TS" "$msg_id" "$from" "$WHO")
+        (
+            flock -w 5 200 2>/dev/null || true
+            printf '%s\n' "$ACK_JSON" >> "$ACK_LOG"
+        ) 200>"$LOCK" 2>/dev/null || true
+    fi
+done < "$INBOX"
+
+# Clear inbox after reading (not peeking)
+if [[ "$MODE" != "--peek" ]]; then
+    > "$INBOX" 2>/dev/null
+    # Also clear legacy
+    > "$LEGACY_INBOX" 2>/dev/null || true
+fi

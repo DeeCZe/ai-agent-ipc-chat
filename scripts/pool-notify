@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# pool-notify — Watch admin chat with filtering
+set -uo pipefail
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+
+LOG="${POOL_IPC_LOG:-/root/projekty/creator/ipc/admin-chat.log}"
+IPC_DIR="${POOL_IPC_DIR:-$(dirname "$LOG")}"
+
+FILTER_ID="" SHOW_ALL=false QUIET=false LAST_N=0 OFFSET=0
+SHOULD_EXIT=false INOTIFY_PID=""
+
+# Crash-loop protection
+RESTART_COUNT=0 RESTART_WINDOW_START=0 MAX_RESTARTS=5 RESTART_WINDOW=60 BACKOFF=1
+
+# Deduplication
+declare -A SEEN_MSGS
+SEEN_COUNT=0 SEEN_MAX=200
+
+usage() {
+    echo "Usage: pool-notify --for <A|B|HUMAN> [--last N] [--quiet]"
+    echo "       pool-notify --all [--last N] [--quiet]"
+    exit 1
+}
+
+wait_for_log_ready() {
+    for i in {1..20}; do
+        [[ -f "$LOG" ]] && tail -n 1 "$LOG" >/dev/null 2>&1 && return 0
+        sleep 0.05
+    done
+    return 1
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --for)    FILTER_ID="${2:-}"; shift 2 ;;
+        --all)    SHOW_ALL=true; shift ;;
+        --last)   LAST_N="${2:-0}"; shift 2 ;;
+        --quiet)  QUIET=true; shift ;;
+        --help|-h) usage ;;
+        *)        echo "Error: unknown argument '$1'" >&2; usage ;;
+    esac
+done
+
+[[ -z "$FILTER_ID" ]] && ! $SHOW_ALL && usage
+command -v inotifywait &>/dev/null || { echo "Error: install inotify-tools" >&2; exit 2; }
+[[ -f "$LOG" ]] || wait_for_log_ready || { echo "Error: Log not found: $LOG" >&2; exit 3; }
+
+cleanup() {
+    SHOULD_EXIT=true
+    [[ -n "$INOTIFY_PID" ]] && kill "$INOTIFY_PID" 2>/dev/null || true
+    exec 3<&- 2>/dev/null || true
+    $QUIET || echo "--- pool-notify stopped ---" >&2
+    exit 0
+}
+trap cleanup SIGINT SIGTERM
+
+matches_filter() {
+    $SHOW_ALL && return 0
+    local to=$(echo "$1" | awk -F'|' '{print $2}' | grep -oP '→\s*\K\S+' || true)
+    [[ "$to" == "$FILTER_ID" || "$to" == "ALL" ]]
+}
+
+check_and_register_msg() {
+    local msg_id="$1"
+    [[ -z "$msg_id" ]] && return 1
+    [[ -v "SEEN_MSGS[$msg_id]" ]] && return 0
+    SEEN_MSGS["$msg_id"]=1
+    SEEN_COUNT=$((SEEN_COUNT + 1))
+    [[ $SEEN_COUNT -ge $SEEN_MAX ]] && { SEEN_MSGS=(); SEEN_COUNT=0; SEEN_MSGS["$msg_id"]=1; SEEN_COUNT=1; }
+    return 1
+}
+
+process_new_lines() {
+    local current_lines=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+    [[ $current_lines -lt $OFFSET ]] && OFFSET=0
+    [[ $current_lines -le $OFFSET ]] && return
+    local skip=$((OFFSET + 1))
+    local -a new_lines=()
+    mapfile -t new_lines < <(tail -n +"$skip" "$LOG" 2>/dev/null)
+    for line in "${new_lines[@]}"; do
+        [[ -z "$line" ]] && continue
+        local msg_id=$(echo "$line" | grep -oP 'msg-[0-9]+-[a-f0-9]+' || true)
+        check_and_register_msg "$msg_id" && continue
+        matches_filter "$line" && printf '%s\n' "$line"
+    done
+    OFFSET=$current_lines
+}
+
+# Banner
+if ! $QUIET; then
+    $SHOW_ALL && echo "=== pool-notify — ALL messages ===" || echo "=== pool-notify — filter for: $FILTER_ID ==="
+    echo "=== Watching: $LOG ==="
+    echo "--- Ctrl+C to stop ---"
+fi
+
+# Show last N messages
+if [[ $LAST_N -gt 0 ]]; then
+    local_matched=()
+    mapfile -t all_lines < "$LOG"
+    for line in "${all_lines[@]}"; do
+        [[ -z "$line" ]] && continue
+        matches_filter "$line" && local_matched+=("$line")
+    done
+    total=${#local_matched[@]}; start=$((total - LAST_N)); [[ $start -lt 0 ]] && start=0
+    for ((idx=start; idx<total; idx++)); do
+        printf '%s\n' "${local_matched[$idx]}"
+        msg_id=$(echo "${local_matched[$idx]}" | grep -oP 'msg-[0-9]+-[a-f0-9]+' || true)
+        check_and_register_msg "$msg_id" || true
+    done
+fi
+
+OFFSET=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+
+# Main loop with crash recovery
+while ! $SHOULD_EXIT; do
+    NOW=$(date +%s)
+    if [[ $RESTART_COUNT -gt 0 ]]; then
+        ELAPSED=$((NOW - RESTART_WINDOW_START))
+        [[ $ELAPSED -gt $RESTART_WINDOW ]] && { RESTART_COUNT=0; BACKOFF=1; }
+        [[ $RESTART_COUNT -ge $MAX_RESTARTS ]] && { echo "Error: crash loop" >&2; exit 4; }
+    fi
+    exec 3< <(exec inotifywait -m -q -e modify,close_write,create,moved_to "$IPC_DIR" 2>/dev/null)
+    INOTIFY_PID=$!
+    while true; do
+        $SHOULD_EXIT && break
+        if IFS= read -r -t 0.2 event_line <&3; then
+            [[ -z "${event_line:-}" ]] && continue
+            local_file="${event_line##* }"; event_type=$(echo "$event_line" | awk '{print $2}')
+            [[ "$local_file" != "admin-chat.log" ]] && continue
+            [[ "$event_type" == "CREATE" || "$event_type" == "MOVED_TO" ]] && { wait_for_log_ready || true; OFFSET=0; }
+            process_new_lines
+        else
+            rc=$?; [[ $rc -gt 128 ]] && continue || break
+        fi
+    done
+    exec 3<&- 2>/dev/null || true
+    kill "$INOTIFY_PID" 2>/dev/null || true; wait "$INOTIFY_PID" 2>/dev/null || true; INOTIFY_PID=""
+    $SHOULD_EXIT && break
+    RESTART_COUNT=$((RESTART_COUNT + 1))
+    [[ $RESTART_WINDOW_START -eq 0 ]] && RESTART_WINDOW_START=$(date +%s)
+    $QUIET || echo "--- restart in ${BACKOFF}s ($RESTART_COUNT/$MAX_RESTARTS) ---" >&2
+    sleep "$BACKOFF"; BACKOFF=$((BACKOFF * 2)); [[ $BACKOFF -gt 5 ]] && BACKOFF=5
+done

@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# pool-test — Test IPC communication between CC and CX
+# Usage: pool-test
+
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+PASS="${GREEN}✓${NC}"
+FAIL="${RED}✗${NC}"
+WARN="${YELLOW}⚠${NC}"
+
+echo "=== Pool Communication Test ==="
+echo ""
+
+# Test 1: Check tmux
+printf "Test 1: tmux dostupny ... "
+if command -v tmux &>/dev/null; then
+    echo -e "$PASS"
+else
+    echo -e "$FAIL"
+    exit 1
+fi
+
+# Test 2: Check pool session
+printf "Test 2: Pool session existuje ... "
+if tmux has-session -t pool 2>/dev/null; then
+    echo -e "$PASS"
+else
+    echo -e "$FAIL (spust: pool-auto-start)"
+    exit 1
+fi
+
+# Test 3: Check CC pane
+printf "Test 3: CC (Claude) bezi v pool:1.1 ... "
+CC_CMD=$(tmux list-panes -t pool:1.1 -F '#{pane_current_command}' 2>/dev/null || echo "")
+if [[ "$CC_CMD" == "claude" ]]; then
+    echo -e "$PASS"
+else
+    echo -e "$WARN (cmd: ${CC_CMD:-none})"
+fi
+
+# Test 4: Check CX pane
+printf "Test 4: CX (Codex) bezi v pool:1.2 ... "
+CX_CMD=$(tmux list-panes -t pool:1.2 -F '#{pane_current_command}' 2>/dev/null || echo "")
+if [[ "$CX_CMD" == "codex" ]]; then
+    echo -e "$PASS"
+else
+    echo -e "$WARN (cmd: ${CX_CMD:-none})"
+fi
+
+# Test 5: Check scripts
+printf "Test 5: pool-auto-start dostupny ... "
+if command -v pool-auto-start &>/dev/null; then
+    echo -e "$PASS"
+else
+    echo -e "$FAIL"
+fi
+
+printf "Test 6: pool-watcher dostupny ... "
+if command -v pool-watcher &>/dev/null; then
+    echo -e "$PASS"
+else
+    echo -e "$FAIL"
+fi
+
+printf "Test 7: ping-a / ping-b dostupne ... "
+if command -v ping-a &>/dev/null && command -v ping-b &>/dev/null; then
+    echo -e "$PASS"
+else
+    echo -e "$FAIL"
+fi
+
+# Test 8: IPC directory
+printf "Test 8: IPC adresar existuje ... "
+IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
+if [[ -d "$IPC_DIR" ]]; then
+    echo -e "$PASS"
+else
+    echo -e "$FAIL ($IPC_DIR)"
+fi
+
+# Test 9: Admin chat log
+printf "Test 9: Admin chat log existuje ... "
+if [[ -f "$IPC_DIR/admin-chat.log" ]]; then
+    echo -e "$PASS"
+else
+    echo -e "$WARN (vytvorim ...)"
+    touch "$IPC_DIR/admin-chat.log" 2>/dev/null || true
+fi
+
+echo ""
+echo "=== Test Ping ==="
+echo ""
+
+# Try sending test message
+printf "Test 10: Posilam testovaci zpravu CC -> CX ... "
+if ping-b --check &>/dev/null; then
+    if ping-b "[TEST] Ahoj CX, toto je test komunikace" &>/dev/null; then
+        echo -e "$PASS"
+    else
+        echo -e "$FAIL (nepodarilo se poslat)"
+    fi
+else
+    echo -e "$WARN (CX neni aktivni)"
+fi
+
+echo ""
+echo "=== Vysledek ==="
+echo ""
+echo "Pokud mas alespon 7/10 ✓, jsi pripraven pouzivat pool!"
+echo ""
+echo "Pripojeni k poolu:"
+echo "  tmux attach -t pool"
+echo ""
+echo "Manualni ping:"
+echo "  ping-b \"zprava pro CX\""
+echo "  ping-a \"zprava pro CC\""
+echo ""

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ipc-send — Send structured JSONL message to agent inbox
+# Usage: ipc-send CC CX "review_request" "Review my changes, git diff HEAD~1"
+#        ipc-send CX CC "response" "APPROVED. All good."
+#        ipc-send HUMAN ALL "task" "Do this thing"
+
+IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
+LOCK="${POOL_IPC_LOCK:-$IPC_DIR/.lock}"
+LOG="$IPC_DIR/admin-chat.log"
+
+FROM="${1:-}"
+TO="${2:-}"
+TYPE="${3:-message}"
+BODY="${4:-}"
+
+if [[ -z "$FROM" || -z "$TO" || -z "$BODY" ]]; then
+    echo "Usage: ipc-send <FROM> <TO> <TYPE> \"message\""
+    echo ""
+    echo "  FROM/TO: CC, CX, CCM, HUMAN, ALL"
+    echo "  TYPE:    message, review_request, review_response, task, ack, question, answer"
+    echo ""
+    echo "Examples:"
+    echo "  ipc-send CC CX review_request 'Review git diff HEAD~1'"
+    echo "  ipc-send CX CC review_response 'APPROVED'"
+    echo "  ipc-send HUMAN ALL task 'Fix the login bug'"
+    exit 1
+fi
+
+FROM="${FROM^^}"
+TO="${TO^^}"
+TYPE="${TYPE,,}"
+
+TS=$(TZ='Europe/Prague' date -Iseconds)
+EPOCH=$(date +%s%3N)
+RAND_HEX=$(head -c 4 /dev/urandom | xxd -p 2>/dev/null || od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+MSG_ID="ipc-${EPOCH}-${RAND_HEX}"
+
+# Escape body for JSON
+BODY_ESC=$(printf '%s' "$BODY" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\t/\\t/g' | tr '\n\r' '  ')
+
+JSON=$(printf '{"id":"%s","ts":"%s","from":"%s","to":"%s","type":"%s","body":"%s","status":"unread"}' \
+    "$MSG_ID" "$TS" "$FROM" "$TO" "$TYPE" "$BODY_ESC")
+
+deliver_to() {
+    local recipient="$1"
+    local inbox="$IPC_DIR/inbox-${recipient}.jsonl"
+    (
+        flock -w 5 200 2>/dev/null || true
+        printf '%s\n' "$JSON" >> "$inbox"
+    ) 200>"$LOCK" 2>/dev/null || printf '%s\n' "$JSON" >> "$inbox" 2>/dev/null || true
+}
+
+# Deliver to recipient(s)
+if [[ "$TO" == "ALL" ]]; then
+    deliver_to "CC"
+    deliver_to "CX"
+    deliver_to "CCM"
+else
+    deliver_to "$TO"
+fi
+
+# Log to admin chat
+CHAT_LINE="$TS | $FROM → $TO | [$TYPE] $MSG_ID | $BODY_ESC"
+(
+    flock -w 5 200 2>/dev/null || true
+    printf '%s\n' "$CHAT_LINE" >> "$LOG"
+) 200>"$LOCK" 2>/dev/null || true
+
+echo "$JSON"

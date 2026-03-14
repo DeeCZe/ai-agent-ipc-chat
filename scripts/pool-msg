@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# pool-msg — Send message to admin IPC channel
+set -euo pipefail
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+
+# ===== CONFIGURATION =====
+LOG="${POOL_IPC_LOG:-/root/projekty/creator/ipc/admin-chat.log}"
+LOCK="${POOL_IPC_LOCK:-/root/projekty/creator/ipc/.lock}"
+FLOCK_WAIT="${POOL_IPC_FLOCK_WAIT:-5}"
+MAX_BODY_BYTES="${POOL_IPC_MAX_BODY_BYTES:-4096}"
+# ==========================
+
+usage() {
+    echo "Usage: pool-msg <TO> \"message\" [--priority high] [--from A|B|HUMAN]"
+    echo ""
+    echo "  TO:         A, B, HUMAN, or ALL"
+    echo "  --priority: normal (default) or high"
+    echo "  --from:     Sender identity (or set POOL_ADMIN_ID env)"
+    exit 1
+}
+
+[[ "$FLOCK_WAIT" =~ ^[0-9]+$ ]] || { echo "Error: FLOCK_WAIT must be integer" >&2; exit 1; }
+[[ "$MAX_BODY_BYTES" =~ ^[0-9]+$ ]] || { echo "Error: MAX_BODY_BYTES must be integer" >&2; exit 1; }
+
+TO="" BODY="" PRIORITY="normal" FROM_FLAG=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --priority) PRIORITY="${2:-normal}"; shift 2 ;;
+        --from)     FROM_FLAG="${2:-}"; shift 2 ;;
+        --help|-h)  usage ;;
+        *)
+            if [[ -z "$TO" ]]; then TO="$1"
+            elif [[ -z "$BODY" ]]; then BODY="$1"
+            else echo "Error: unexpected argument '$1'" >&2; usage; fi
+            shift ;;
+    esac
+done
+
+[[ -z "$TO" || -z "$BODY" ]] && { echo "Error: TO and message are required." >&2; usage; }
+
+TO="${TO^^}"
+PRIORITY="${PRIORITY,,}"
+case "$TO" in
+    A|B|HUMAN|ALL) ;;
+    *) echo "Error: TO must be one of: A, B, HUMAN, ALL" >&2; exit 1 ;;
+esac
+case "$PRIORITY" in
+    normal|high) ;;
+    *) echo "Error: priority must be normal or high" >&2; exit 1 ;;
+esac
+
+FROM="${FROM_FLAG:-${POOL_ADMIN_ID:-}}"
+[[ -z "$FROM" ]] && { echo "Error: Sender required. Use --from or set POOL_ADMIN_ID." >&2; exit 1; }
+FROM="${FROM^^}"
+[[ "$FROM" == *"|"* || "$FROM" == *$'\n'* || "$FROM" == *$'\r'* ]] && { echo "Error: invalid sender format" >&2; exit 1; }
+[[ "$FROM" =~ ^[A-Z0-9._-]{1,32}$ ]] || { echo "Error: Sender must match [A-Z0-9._-]{1,32}" >&2; exit 1; }
+
+BODY=$(printf '%s' "$BODY" | tr '\t\n\r' '   ' | sed 's/|/\\|/g' | tr -d '\000-\010\013\014\016-\037\177')
+
+if [[ "$MAX_BODY_BYTES" -gt 0 ]]; then
+    BODY_BYTES=$(printf '%s' "$BODY" | wc -c | tr -d ' ')
+    if [[ "$BODY_BYTES" -gt "$MAX_BODY_BYTES" ]]; then
+        BODY="$(printf '%s' "$BODY" | head -c "$MAX_BODY_BYTES") [truncated ${BODY_BYTES}->${MAX_BODY_BYTES} bytes]"
+    fi
+fi
+
+RAND_HEX=$(head -c 3 /dev/urandom | xxd -p 2>/dev/null || od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
+MSG_ID="msg-$(date +%s)-${RAND_HEX}"
+
+TS=$(TZ='Europe/Prague' date '+%Y-%m-%d %H:%M:%S')
+
+LINE="${TS} | ${FROM} → ${TO} | [${PRIORITY}] ${MSG_ID} | ${BODY}"
+LOCK_DIR="$(dirname "$LOCK")"
+LOG_DIR="$(dirname "$LOG")"
+[[ -d "$LOCK_DIR" ]] || { echo "Error: Lock dir not found: $LOCK_DIR" >&2; exit 1; }
+[[ -d "$LOG_DIR" ]] || { echo "Error: Log dir not found: $LOG_DIR" >&2; exit 1; }
+
+(
+    flock -w "$FLOCK_WAIT" 200 || { echo "Error: Lock busy" >&2; exit 1; }
+    [[ -f "$LOG" ]] || touch "$LOG" 2>/dev/null || { echo "Error: Cannot create log" >&2; exit 1; }
+    printf '%s\n' "$LINE" >> "$LOG"
+) 200>"$LOCK"
+
+echo "$LINE"

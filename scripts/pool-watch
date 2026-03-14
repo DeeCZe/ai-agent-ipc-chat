@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# pool-watch — Real-time admin chat monitoring (simplest monitoring)
+LOG="${POOL_IPC_LOG:-/root/projekty/creator/ipc/admin-chat.log}"
+LAST=20
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --last) LAST="${2:-20}"; shift 2 ;;
+        --help|-h) echo "Usage: pool-watch [--last N]"; exit 0 ;;
+        *) echo "Error: unknown argument '$1'" >&2; exit 1 ;;
+    esac
+done
+
+echo "=== Admin IPC channel — pool-watch (last $LAST) ==="
+echo "=== Log: $LOG ==="
+echo "---"
+exec tail -n "$LAST" -F "$LOG"

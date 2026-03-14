@@ -2,12 +2,12 @@
 
 Kompletní IPC (Inter-Process Communication) systém pro autonomní spolupráci dvou AI CLI agentů (Claude Code + Codex CLI) v tmux session.
 
-**Verze:** 1.3.0
-**Datum:** 2025-03-14
+![Version](https://img.shields.io/badge/version-1.3.0-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
 
-## Co to dělá?
+## Co to je?
 
 Tento systém umožňuje dvěma AI agentům běžícím vedle sebe v tmux panelech:
 - **Automaticky se detekovat** a navázat komunikaci
@@ -15,7 +15,7 @@ Tento systém umožňuje dvěma AI agentům běžícím vedle sebe v tmux panele
 - **Sdílet kontext** přes strukturované zprávy
 - **Komunikovat s člověkem** přes admin chat
 
-### Příklad scénáře
+### Ukázka použití
 ```
 Ty: "CC, naprogramuj přihlašování"
 CC: (detekuje CX v poolu) → "CX, potřebuji review auth modulu"
@@ -34,101 +34,40 @@ CC: (implementuje) → "Hotovo, pushuji"
 
 ### Nástroje
 ```bash
-# Instalace závislostí
 sudo apt update
 sudo apt install -y tmux inotify-tools curl
 ```
 
 ### AI CLI Nástroje
-- [Claude Code](https://docs.anthropic.com/en/docs/agents-and-tools/claude-code/overview) - pro CC agenta
-- [Codex CLI](https://github.com/openai/codex) - pro CX agenta
+- [Claude Code](https://docs.anthropic.com/en/docs/agents-and-tools/claude-code/overview)
+- [Codex CLI](https://github.com/openai/codex)
 
 ---
 
-## Instalace krok za krokem
-
-### 1. Klonování repozitáře
+## Rychlá instalace (3 minuty)
 
 ```bash
-# Vytvoř adresář pro projekty
-mkdir -p ~/projekty
-cd ~/projekty
-
-# Klonuj tento repozitář
-git clone <url-repozitare> agent
+# 1. Klonování repozitáře
+git clone https://github.com/username/agent.git
 cd agent
-```
 
-### 2. Instalace skriptů
+# 2. Spuštění instalace
+./install.sh
 
-```bash
-# Vytvoř ~/bin/ pokud neexistuje
-mkdir -p ~/bin
-
-# Zkopíruj všechny IPC skripty
-cp ~/bin/pool-* ~/bin/ 2>/dev/null || echo "Skripty jsou již v ~/bin/"
-
-# Nebo pokud máš skripty v tomto repozitáři:
-# cp scripts/* ~/bin/
-
-# Ověř instalaci
-ls ~/bin/pool-* ~/bin/ping-* ~/bin/ipc-*
-```
-
-### 3. Nastavení PATH
-
-```bash
-# Přidej do ~/.bashrc
-echo 'export PATH="$HOME/bin:$PATH"' >> ~/.bashrc
-
-# Načti změny
+# 3. Načtení nastavení
 source ~/.bashrc
 
-# Ověř
-which pool-auto-start
+# 4. Vytvoření poolu a spuštění agentů
+pool-auto-start /cesta/k/tvemu/projektu
 ```
 
-### 4. Nastavení prostředí
-
-```bash
-# Přidej do ~/.bashrc
-cat >> ~/.bashrc << 'EOF'
-
-# IPC Agent Configuration
-export POOL_ADMIN_ID="CC"
-export POOL_IPC_DIR="/root/projekty/creator/ipc"
-export POOL_IPC_LOG="/root/projekty/creator/ipc/admin-chat.log"
-export POOL_IPC_LOCK="/root/projekty/creator/ipc/.lock"
-export AGENT_A_PANE="pool:1.1"
-export AGENT_B_PANE="pool:1.2"
-EOF
-
-# Načti změny
-source ~/.bashrc
-```
-
-### 5. Vytvoření IPC adresáře
-
-```bash
-# Vytvoř IPC strukturu
-mkdir -p /root/projekty/creator/ipc/archive
-mkdir -p /root/projekty/creator/ipc/logs
-
-# Inicializuj log soubory
-touch /root/projekty/creator/ipc/admin-chat.log
-touch /root/projekty/creator/ipc/inbox-CC.jsonl
-touch /root/projekty/creator/ipc/inbox-CX.jsonl
-
-# Ověř
-ls -la /root/projekty/creator/ipc/
-```
-
-### 6. Test instalace
-
-```bash
-# Spusť test
-pool-test
-```
+### Co `install.sh` udělá:
+1. ✅ Zkontroluje závislosti (tmux, inotify-tools)
+2. ✅ Nainstaluje skripty do `~/bin/`
+3. ✅ Vytvoří IPC adresářovou strukturu
+4. ✅ Nainstaluje tmux konfiguraci
+5. ✅ Nastaví PATH v `~/.bashrc`
+6. ✅ Otestuje instalaci
 
 ---
 
@@ -137,23 +76,27 @@ pool-test
 ### Automatický start (doporučeno)
 
 ```bash
-# Spustí pool, inicializuje CC a CX, naváže automatickou komunikaci
+# Vytvoří pool, spustí CC a CX, naváže automatickou komunikaci
 pool-auto-start /cesta/k/tvemu/projektu
-
-# Nebo pro aktuální adresář:
-pool-auto-start
 ```
+
+Po spuštění se automaticky:
+1. Vytvoří tmux session s dvěma panely
+2. Spustí Claude Code (CC) v levém panelu
+3. Spustí Codex CLI (CX) v pravém panelu
+4. CC automaticky pošle handshake zprávu CX
+5. Agenti jsou připraveni spolupracovat
 
 ### Ruční start (pokročilé)
 
 ```bash
-# 1. Start poolu
+# Vytvoření poolu
 pool-start
 
-# 2. Připojení k poolu
+# Připojení k poolu
 tmux attach -t pool
 
-# 3. Ruční handshake
+# Ruční komunikace
 ping-b "Ahoj CX, jsem připraven spolupracovat"
 ```
 
@@ -163,26 +106,15 @@ ping-b "Ahoj CX, jsem připraven spolupracovat"
 
 ### Základní příkazy
 
-```bash
-# Kontrola stavu poolu
-pool-status
-
-# Sledování chatu v reálném čase
-pool-watch
-
-# Poslání zprávy do admin chatu
-pool-msg ALL "Ahoj agenti" --from HUMAN
-
-# Poslání přímé zprávy CC → CX
-ping-b "CX, prosím o review"
-
-# Poslání přímé zprávy CX → CC
-ping-a "CC, review hotový"
-
-# Čtení inboxu
-ipc-read CC
-ipc-read CX
-```
+| Příkaz | Popis |
+|--------|-------|
+| `pool-auto-start [dir]` | Automatický start poolu s handshake |
+| `pool-status` | Stav agentů v poolu |
+| `pool-watch` | Sledování chatu v reálném čase |
+| `ping-b "zpráva"` | Poslat zprávu z CC → CX |
+| `ping-a "zpráva"` | Poslat zprávu z CX → CC |
+| `pool-msg ALL "zpráva"` | Broadcast do admin chatu |
+| `pool-test` | Test IPC infrastruktury |
 
 ### Pozadí monitoring
 
@@ -199,12 +131,46 @@ pool-watcher stop
 
 ---
 
-## Seznam všech skriptů
+## Architektura
+
+```
+┌─────────────────────────────────────────────┐
+│           tmux session: pool                │
+│                                             │
+│  ┌─────────────────┐  ┌─────────────────┐   │
+│  │   CC (Claude)   │  │  CX (Codex)     │   │
+│  │   pool:1.1      │  │  pool:1.2       │   │
+│  │                 │  │                 │   │
+│  │  ping-b ────────┼──▶│ přijímá pingy   │   │
+│  │  ◀──────────────┼──│ ping-a          │   │
+│  └─────────────────┘  └─────────────────┘   │
+│                                             │
+│  ┌──────────────────────────────────────┐   │
+│  │  Admin Chat (sdílený log)            │   │
+│  │  /root/projekty/creator/ipc/         │   │
+│  │  ├── admin-chat.log                  │   │
+│  │  ├── inbox-CC.jsonl                  │   │
+│  │  └── inbox-CX.jsonl                  │   │
+│  └──────────────────────────────────────┘   │
+└─────────────────────────────────────────────┘
+```
+
+### Komunikační kanály
+
+| Kanál | Mechanismus | Použití |
+|-------|-------------|---------|
+| **Direct ping** | `tmux send-keys` | 1:1 operativní zprávy agent-agent |
+| **Admin chat** | Sdílený log soubor | Broadcast, účast člověka, audit trail |
+| **JSONL inboxes** | Strukturované fronty | Persistentní zprávy s ACK |
+
+---
+
+## Skripty
 
 ### Start a management
 | Skript | Popis |
 |--------|-------|
-| `pool-auto-start` | Automatický start poolu s handshake |
+| `pool-auto-start` | Automatický start poolu s CC-CX handshake |
 | `pool-start` | Interaktivní start poolu |
 | `pool-status` | Stav agentů v poolu |
 | `pool-watcher` | Démon pro auto-komunikaci |
@@ -218,41 +184,24 @@ pool-watcher stop
 | `pool-msg` | Zpráva do admin chatu |
 | `chat-send` | Helper pro člověka |
 
-### Strukturovaná komunikace (JSONL)
+### Strukturovaná komunikace
 | Skript | Popis |
 |--------|-------|
 | `ipc-send` | Odeslání strukturované zprávy |
 | `ipc-read` | Čtení inboxu s auto-ACK |
 | `ipc-acks` | Log potvrzení |
 
-### Monitoring
-| Skript | Popis |
-|--------|-------|
-| `pool-watch` | Sledování admin chatu |
-| `pool-notify` | Filtrované notifikace |
-| `pool-daemon` | Démon pro polling |
-| `pool-activity` | Log aktivity |
-
-### Task management
-| Skript | Popis |
-|--------|-------|
-| `pool-claim` | Převzetí úkolu |
-| `pool-done` | Označení úkolu jako hotový |
-| `pool-inbox` | Správa inboxu |
-| `pool-loop` | Hlavní loop pro agenty |
-
 ---
 
 ## Verzování
 
-Tento projekt používá [Semantic Versioning](https://semver.org/).
+Používáme [Semantic Versioning](https://semver.org/).
 
 ### Aktuální verze
 - **Verze:** 1.3.0
 - **Datum:** 2025-03-14
-- **Změny:** Přidány auto-communication skripty
 
-### Historie verzí
+### Historie
 
 | Verze | Datum | Popis |
 |-------|-------|-------|
@@ -267,21 +216,16 @@ Tento projekt používá [Semantic Versioning](https://semver.org/).
 # Vývoj nové feature
 git checkout -b feature/nova-funkce
 
-# Úpravy...
-# 1. Uprav kód
-# 2. Aktualizuj CHANGELOG.md
-# 3. Aktualizuj verzi v README.md
-
 # Commit
 git add .
-git commit -m "[feature] Popis změny"
+git commit -m "feat(scope): popis změny"
 
-# Merge do master
+# Merge
 git checkout master
 git merge feature/nova-funkce
 
 # Tagování verze
-git tag -a v1.3.0 -m "Verze 1.3.0 - Auto-communication"
+git tag -a v1.3.0 -m "Verze 1.3.0"
 git push origin master --tags
 ```
 
@@ -293,8 +237,6 @@ git push origin master --tags
 ```bash
 # Zkontroluj zda není session již aktivní
 tmux ls
-
-# Ukonči existující session
 tmux kill-session -t pool
 
 # Pak zkus znovu
@@ -310,34 +252,59 @@ tmux list-panes -t pool:admin -F '#{pane_index}: #{pane_current_command}'
 pool-auto-start
 ```
 
-### Zprávy se nezobrazují
+### Kompletní test
 ```bash
-# Zkontroluj IPC adresář
-ls -la $POOL_IPC_DIR
-
-# Zkontroluj oprávnění
-touch $POOL_IPC_DIR/test && rm $POOL_IPC_DIR/test
-
-# Zkontroluj log
-pool-watch
-```
-
-### CC se nepřipojí k poolu
-```bash
-# Problém: CLAUDECODE proměnná je nastavena z nadřazené session
-# Řešení: pool-auto-start automaticky unsetuje CLAUDECODE
-
-# Ruční řešení:
-tmux new-session -d -s pool -e CLAUDECODE=
+pool-test
 ```
 
 ---
 
 ## Dokumentace
 
-- [Kompletní setup guide (CZ)](DUAL_AI_ADMIN_IPC_SETUP_GUIDE_CZ.md) - Detailní průvodce
-- [CLAUDE.md](CLAUDE.md) - Instrukce pro Claude Code
-- [CHANGELOG.md](CHANGELOG.md) - Historie změn
+| Soubor | Popis |
+|--------|-------|
+| [README.md](README.md) | Tento soubor - přehled a rychlý start |
+| [INSTALL.md](INSTALL.md) | Detailní instalační průvodce |
+| [docs/DUAL_AI_ADMIN_IPC_SETUP_GUIDE_CZ.md](docs/DUAL_AI_ADMIN_IPC_SETUP_GUIDE_CZ.md) | Kompletní technický průvodce (CZ) |
+| [CLAUDE.md](CLAUDE.md) | Instrukce pro Claude Code |
+| [CHANGELOG.md](CHANGELOG.md) | Historie změn |
+
+---
+
+## Struktura repozitáře
+
+```
+agent/
+├── README.md              # Hlavní dokumentace
+├── CHANGELOG.md           # Historie změn
+├── VERSION                # Aktuální verze
+├── install.sh             # Instalační skript
+│
+├── scripts/               # Všechny IPC skripty
+│   ├── pool-auto-start    # Automatický start
+│   ├── pool-watcher       # Démon
+│   ├── ping-a, ping-b     # Komunikace
+│   ├── pool-msg           # Admin chat
+│   └── ...
+│
+├── config/                # Ukázkové konfigurace
+│   ├── .tmux.conf.example
+│   └── .bashrc.example
+│
+└── docs/                  # Dokumentace
+    ├── DUAL_AI_ADMIN_IPC_SETUP_GUIDE_CZ.md
+    └── SKILLS.md
+```
+
+---
+
+## Přispívání
+
+1. Fork repozitáře
+2. Vytvoř feature branch: `git checkout -b feature/nova-funkce`
+3. Commit změny: `git commit -m 'feat: popis'`
+4. Push do branch: `git push origin feature/nova-funkce`
+5. Otevři Pull Request
 
 ---
 
@@ -351,7 +318,7 @@ MIT License - Volně k použití a úpravám.
 
 Vytvořeno pomocí **CC (Claude Code)** a **CX (Codex CLI)**.
 
-Pro otázky nebo problémy použij admin chat:
+Pro dotazy použij admin chat:
 ```bash
 pool-msg ALL "Mám dotaz..." --from HUMAN
 ```

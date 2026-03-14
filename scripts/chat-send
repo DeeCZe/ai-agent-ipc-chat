@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# chat-send — Simple wrapper for human operator
+# Usage: chat-send <all|a|b> "message" [high]
+set -euo pipefail
+
+if [[ $# -lt 2 ]]; then
+    echo "Usage: chat-send <all|a|b> \"message\" [high]"
+    echo ""
+    echo "Examples:"
+    echo "  chat-send all \"Hello everyone\""
+    echo "  chat-send a \"Message for Agent A\""
+    echo "  chat-send b \"Message for Agent B\""
+    echo "  chat-send all \"Urgent!\" high"
+    exit 1
+fi
+
+TO="${1^^}"
+BODY="$2"
+PRIORITY="${3:-normal}"
+PRIORITY="${PRIORITY,,}"
+
+[[ "$PRIORITY" == "normal" || "$PRIORITY" == "high" ]] || { echo "Error: priority must be 'normal' or 'high'" >&2; exit 1; }
+
+exec pool-msg "$TO" "$BODY" --from HUMAN --priority "$PRIORITY"

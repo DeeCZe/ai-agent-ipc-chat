@@ -1,0 +1,29 @@
+# ~/.tmux.conf — Nastavení pro dva AI administrátory (Dual AI Admin IPC)
+
+# --- Výkon ---
+set -s escape-time 10          # Snížení prodlevy ESC klávesy (výchozí 500ms je příliš pomalé)
+set -s focus-events on         # Lepší integrace nástrojů
+
+# --- Použitelnost ---
+set -g history-limit 50000     # AI agenti produkují hodně výstupu
+set -g mouse on                # Povolení scrollování myší
+set -g base-index 1            # Okna začínají od 1 (intuitivnější)
+set -g renumber-windows on     # Přečíslování po zavření okna
+
+# --- Panely ---
+set -wg pane-base-index 1      # Panely také začínají od 1
+set -wg mode-keys vi           # Vi klávesy v režimu kopírování (volitelné)
+
+# --- Status bar ---
+set -g status-interval 5
+set -g status-left " [#S] "
+set -g status-right " %H:%M "
+
+# --- Logování (volitelné, ale doporučené) ---
+# Přepínání logování panelu klávesou prefix + P
+bind-key P pipe-pane -o 'cat >>~/tmux-logs/#{session_name}-#{window_name}-#{pane_index}.log' \; display-message "Logování panelu přepnuto → ~/tmux-logs/"
+
+# --- Klávesové zkratky ---
+# Rychlé přepínání mezi panely
+bind -n C-h select-pane -L
+bind -n C-l select-pane -R
