@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- `PROJECT_SETUP_TEMPLATES.md` - Šablony pro CLAUDE.md a AGENTS.md sekcí
+- Kompletní dokumentace co přidat do projektu pro IPC funkčnost
+- Environment variables template
+- IPC directory structure requirements
+
 ## [1.5.0] - 2026-03-23
 
 ### Added
