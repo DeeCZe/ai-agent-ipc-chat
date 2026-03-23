@@ -1,0 +1,14 @@
+{
+  "name": "pool-node",
+  "version": "1.5.0",
+  "description": "Pool Node Daemon — WebSocket bridge between OpenClaw and local IPC",
+  "main": "pool-node.js",
+  "scripts": {
+    "start": "node pool-node.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0",
+    "chokidar": "^3.6.0"
+  }
+}
