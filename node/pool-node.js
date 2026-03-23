@@ -77,6 +77,26 @@ function startDaemon() {
   registry.scan();
   console.log(`[pool-node] ${config.name}: found ${registry.list().length} pools`);
 
+  const { LogWatcher } = require('./lib/log-watcher');
+  const logWatcher = new LogWatcher();
+
+  // Watch all discovered pools
+  for (const pool of registry.list()) {
+    logWatcher.watchPool(pool.name, pool.ipc_dir);
+  }
+
+  logWatcher.on('log', (event) => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(buildLog(config.name, event.pool, event.source, event.entry));
+    }
+  });
+
+  logWatcher.on('task_signal', (event) => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(buildTaskSignal(config.name, event.pool, event.agent, event.signal, event.summary));
+    }
+  });
+
   let ws;
   let heartbeatTimer;
   let reconnectDelay = 1000;
