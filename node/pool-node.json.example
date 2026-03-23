@@ -1,0 +1,8 @@
+{
+  "name": "my-node",
+  "gateway": "wss://your-vps:18789",
+  "token": "generate-with-openssl-rand-hex-32",
+  "pools_dir": "/path/to/your/projects",
+  "auto_register_pools": true,
+  "heartbeat_interval": 30
+}
