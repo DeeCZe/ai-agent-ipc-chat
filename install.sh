@@ -2,12 +2,21 @@
 set -euo pipefail
 
 # Dual AI Admin IPC — Installation Script
-# Version: 1.4.0
+# Version: 1.5.0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="${HOME}/bin"
 IPC_DIR="${POOL_IPC_DIR:-}"
-PROJECT_DIR="${1:-}"
+PROJECT_DIR=""
+WITH_NODE=false
+
+# Parse arguments
+for arg in "$@"; do
+    case "$arg" in
+        --with-node) WITH_NODE=true ;;
+        *) PROJECT_DIR="$arg" ;;
+    esac
+done
 
 # Colors
 RED='\033[0;31m'
@@ -426,10 +435,43 @@ test_install() {
     log_ok "Test instalace úspěšný!"
 }
 
+# Install pool-node (optional)
+install_pool_node() {
+    header "Instalace Pool Node Daemon"
+
+    if ! command -v node &> /dev/null; then
+        log_warn "Node.js nenalezen. pool-node vyžaduje Node.js 22+."
+        echo "  Instalace: https://nodejs.org/"
+        return
+    fi
+
+    NODE_VERSION=$(node -v | sed 's/v//' | cut -d. -f1)
+    if [[ "$NODE_VERSION" -lt 22 ]]; then
+        log_warn "Node.js $NODE_VERSION nalezen, ale pool-node vyžaduje 22+."
+        return
+    fi
+
+    log_ok "Node.js $(node -v) nalezen"
+
+    cd "$SCRIPT_DIR/node"
+    npm install --production 2>/dev/null
+    log_ok "npm dependencies nainstalovány"
+
+    # Create config if not exists
+    if [[ ! -f "$SCRIPT_DIR/node/pool-node.json" ]]; then
+        cp "$SCRIPT_DIR/node/pool-node.json.example" "$SCRIPT_DIR/node/pool-node.json"
+        log_info "Vytvořen pool-node.json — uprav gateway URL a token"
+    fi
+
+    cd "$SCRIPT_DIR"
+    log_ok "Pool Node Daemon připraven"
+    echo "  Spuštění: node $SCRIPT_DIR/node/pool-node.js"
+}
+
 # Main
 main() {
     header "Dual AI Admin IPC — Instalace"
-    echo "Verze: 1.4.0"
+    echo "Verze: 1.5.0"
     echo ""
 
     resolve_ipc_dir
@@ -440,6 +482,10 @@ main() {
     setup_bashrc
     setup_project_docs
     test_install
+
+    if $WITH_NODE; then
+        install_pool_node
+    fi
 
     header "Instalace dokončena!"
 

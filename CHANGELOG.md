@@ -6,6 +6,30 @@ Formát je založen na [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-03-23
+
+### Added
+- `pool-auto-start --name` — named pools for multiple pools per machine
+- `node/pool-node.js` — WebSocket daemon bridging OpenClaw gateway to local IPC
+- `node/lib/pool-registry.js` — auto-discovers pools by ipc/ directory
+- `node/lib/command-handler.js` — executes pool/agent commands with per-pool env
+- `node/lib/log-watcher.js` — streams inbox/log changes to gateway
+- `openclaw/pool-admin-tool.json` — OpenClaw tool definition for pool management
+- `openclaw/pool-admin-skill.md` — LLM skill for pool admin commands
+- `openclaw/pool-router.js` — message prefix routing (pool:, @node:, CC:, all:)
+- `openclaw/task-queue.js` — task lifecycle, chaining, timeouts, escalation
+- `openclaw/notification-formatter.js` — formats events for messaging channels
+- Wire protocol spec for node ↔ gateway communication
+- Security: PSK auth, wss:// required for production
+- `install.sh --with-node` — optional pool-node daemon installation
+
+### Changed
+- `pool-auto-start` — supports `--name` parameter, auto-derives from dirname
+- `pool-test` — supports `--name`, auto-detects named pool sessions
+
+### Deprecated
+- `scripts/pool-daemon` — superseded by `node/pool-node.js`, removal in v2.0.0
+
 ## [1.4.0] - 2026-03-20
 
 ### Added
