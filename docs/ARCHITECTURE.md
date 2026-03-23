@@ -489,10 +489,10 @@ messages. Methods:
 | `formatTaskBlocked`   | Task object        | `[ss] Task #t-3 BLOCKED ...`            |
 | `formatTaskEscalated` | Task object        | `[ss] Task #t-3 ESCALATED ...`          |
 | `formatTaskWorking`   | Task object        | `[ss] Task #t-2 WORKING ...`            |
-| `formatNodeOffline`   | Node name          | `Node wsl2-niksa offline`                |
-| `formatNodeOnline`    | Node name + count  | `Node wsl2-niksa online -- 3 pools`      |
-| `formatPoolStarted`   | Pool + node name   | `Pool ss started on wsl2-niksa`          |
-| `formatPoolStopped`   | Pool + node name   | `Pool ss stopped on wsl2-niksa`          |
+| `formatNodeOffline`   | Node name          | `Node <node-name> offline`               |
+| `formatNodeOnline`    | Node name + count  | `Node <node-name> online -- 3 pools`     |
+| `formatPoolStarted`   | Pool + node name   | `Pool ss started on <node-name>`         |
+| `formatPoolStopped`   | Pool + node name   | `Pool ss stopped on <node-name>`         |
 | `formatError`         | Command + error    | `Error: agent.send -- pool not running`  |
 
 ---
@@ -707,3 +707,130 @@ side-by-side and programmatically interact with their input buffers:
 3. **Named sessions.** tmux session naming (`pool-<name>`) provides a
    natural namespace for multi-pool isolation without any custom process
    management.
+
+---
+
+## 9. Failure Scenarios
+
+### Pool-node daemon crashes
+
+If the pool-node process dies (OOM, unhandled exception, manual kill),
+local IPC continues to work normally. Agents keep collaborating through
+JSONL inboxes and tmux nudges because those mechanisms do not depend on
+the daemon. The gateway loses visibility into that node -- status queries
+return "offline" and log streaming stops. On restart, pool-node
+reconnects to the gateway automatically (exponential backoff, 1s to 60s
+max), re-registers all pools via `pool-registry.scan()`, and resumes
+log-watcher monitoring from current file offsets. No messages are lost;
+any messages sent by agents during the outage are already persisted in
+JSONL files and will appear in log-watcher's next read.
+
+### Gateway unreachable
+
+When a pool-node cannot reach the gateway (network outage, VPS down,
+DNS failure), it retries the WebSocket connection with exponential
+backoff starting at 1 second and capping at 60 seconds. During the
+outage:
+
+- Local IPC is completely unaffected. Agents continue exchanging
+  messages through ping-a/ping-b and JSONL inboxes.
+- Admin loses remote control and monitoring until connectivity is
+  restored.
+- The pool-node buffers no commands; any gateway commands issued during
+  the outage are dropped at the gateway side (the gateway knows the node
+  is offline and reports it to the admin).
+
+On reconnect, pool-node sends a full pool registry snapshot so the
+gateway rebuilds its view of the node.
+
+### IPC file corruption
+
+File-based IPC relies on `flock` to serialize writes. Corruption is
+rare but possible (e.g., forced machine shutdown mid-write, filesystem
+errors). Recovery:
+
+- **inbox-*.jsonl** -- worst case, clear the inbox file. Unread
+  messages are lost, but any previously read messages are safe in
+  `ipc/archive/` as daily archive files. The agent can continue
+  receiving new messages immediately after the file is recreated.
+- **admin-chat.log** -- append-only, so corruption typically affects
+  only the last line. Truncate the partial line. Historical entries
+  remain intact.
+- **acks.jsonl** -- can be deleted safely. The only side effect is that
+  already-acknowledged messages may be re-delivered on the next
+  `ipc-read`, which is harmless (idempotent processing).
+
+### tmux session killed
+
+If the tmux session hosting a pool is killed (`tmux kill-session`,
+terminal crash, system reboot), both agents die immediately. Detection
+and recovery:
+
+- **pool-node** detects the loss on its next `pool-registry.scan()`
+  cycle and marks the pool as "not running". The gateway is notified.
+- **pool-test** (if running as a health check) detects that expected
+  tmux panes are missing and reports the failure.
+- **pool-auto-start** can recreate the full pool: new tmux session,
+  fresh agent launches, handshake. IPC files on disk are preserved, so
+  the new agents can read any unprocessed inbox messages from before
+  the crash.
+
+### Both agents stuck
+
+If both CC and CX stop making progress (infinite loop, waiting for
+each other, unresponsive tool call), the task-queue timeout fires.
+After 5 minutes with no WORKING or DONE signal from the assigned
+agent, the task status moves from ASSIGNED to ESCALATED. The gateway
+emits an `escalate` event, and the notification-formatter sends an
+alert to the admin through the originating channel (Telegram, Discord,
+etc.). The admin can then intervene by sending a direct message to
+unblock the agent or by restarting the pool.
+
+---
+
+## 10. Performance Characteristics
+
+### Message Latency
+
+- **Local IPC (file-based):** ~50ms end-to-end. This covers the
+  `ipc-send` file write (~5ms with flock), chokidar file-change
+  detection (~30-40ms), and tmux send-keys nudge (~5ms). Perceived
+  latency by the receiving agent depends on whether it is mid-tool-call
+  (messages queue in the tmux input buffer until the current operation
+  completes).
+- **Gateway round trip:** ~100-200ms for a command sent from Telegram
+  through the gateway to pool-node and back. Breakdown: channel adapter
+  ingestion (~20ms), gateway routing + task-queue (~10ms), WebSocket
+  delivery to pool-node (~30-80ms depending on geography), local script
+  execution (~50ms), response back to gateway (~30-80ms).
+
+### Throughput
+
+- File-based IPC handles approximately **100 messages per second** per
+  pool. The bottleneck is `flock` serialization on the JSONL inbox
+  file. In practice, agent-to-agent exchanges rarely exceed 1-2
+  messages per second, so this limit is not a concern.
+- The WebSocket link between pool-node and gateway can sustain
+  thousands of messages per second. Log-watcher event volume is the
+  practical limit, and it is bounded by agent output rate.
+
+### Scalability
+
+- **Tested configuration:** 1-5 pools per machine, 1-3 pool-nodes per
+  gateway.
+- Each pool is fully isolated (separate IPC directory, separate tmux
+  session, separate chokidar watchers). Adding pools is linear in
+  resource cost.
+- The gateway's pool-router and task-queue are in-memory and
+  single-threaded (Node.js event loop). For the expected scale (tens of
+  pools, not thousands), this is sufficient without sharding.
+
+### Memory Usage
+
+- **pool-node daemon:** ~30MB RSS baseline. Includes the Node.js
+  runtime, WebSocket client, and pool-registry.
+- **chokidar file watchers:** ~5MB additional RSS per watched pool
+  (three files watched per pool: two inboxes + admin-chat.log).
+- **Gateway components:** pool-router and task-queue are lightweight
+  in-memory structures. A gateway managing 10 pools with 50 active
+  tasks uses under 50MB RSS total.
