@@ -2,10 +2,39 @@
 set -euo pipefail
 
 # pool-auto-start — Start pool with automatic CC-CX handshake
-# Usage: pool-auto-start [project-dir]
+# Usage: pool-auto-start [project-dir] [--name pool-name]
 
-SESSION="pool"
-IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
+# Parse arguments
+POOL_NAME=""
+PROJECT_DIR=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --name)
+            POOL_NAME="$2"
+            shift 2
+            ;;
+        -h|--help)
+            echo "Usage: pool-auto-start [project-dir] [--name pool-name]"
+            echo "       pool-auto-start /path/to/project --name mypool"
+            exit 0
+            ;;
+        *)
+            PROJECT_DIR="$1"
+            shift
+            ;;
+    esac
+done
+
+PROJECT_DIR="${PROJECT_DIR:-$(pwd)}"
+
+# Derive pool name from project dir if not provided
+if [[ -z "$POOL_NAME" ]]; then
+    POOL_NAME=$(basename "$PROJECT_DIR")
+fi
+
+SESSION="pool-${POOL_NAME}"
+IPC_DIR="${POOL_IPC_DIR:-$PROJECT_DIR/ipc}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -27,16 +56,20 @@ if [[ -n "${TMUX:-}" ]]; then
     exit 1
 fi
 
-# Get project directory
-PROJECT_DIR="${1:-$(pwd)}"
+# Validate project directory
 if [[ ! -d "$PROJECT_DIR" ]]; then
     log_error "Adresar neexistuje: $PROJECT_DIR"
     exit 1
 fi
 
-cd "$PROJECT_DIR"
+# Auto-create IPC dir if not exists
+if [[ ! -d "$IPC_DIR" ]]; then
+    log_info "Vytvarim IPC adresar: $IPC_DIR"
+    mkdir -p "$IPC_DIR/archive" "$IPC_DIR/logs"
+    touch "$IPC_DIR/admin-chat.log" "$IPC_DIR/inbox-CC.jsonl" "$IPC_DIR/inbox-CX.jsonl" "$IPC_DIR/acks.jsonl"
+fi
 
-log_info "Spoustim pool s automatickou komunikaci CC <-> CX..."
+log_info "Spoustim $SESSION s automatickou komunikaci CC <-> CX..."
 echo ""
 
 # Check if pool-start exists
@@ -47,7 +80,7 @@ fi
 
 # Kill existing session if running
 if tmux has-session -t "$SESSION" 2>/dev/null; then
-    log_warn "Pool session uz existuje. Restartuji..."
+    log_warn "$SESSION session uz existuje. Restartuji..."
     tmux kill-session -t "$SESSION"
     sleep 2
 fi
@@ -66,17 +99,17 @@ log_info "CC spustim v: $CLAUDE_DIR"
 log_info "CX spustim v: $CODEX_DIR"
 echo ""
 
-# Start CC in left pane (pool:1.1)
-log_info "Startuji CC (Claude Code) v pane pool:1.1..."
-tmux send-keys -t "$SESSION:1.1" "cd $CLAUDE_DIR && claude --dangerously-skip-permissions --chrome" Enter
+# Start CC in left pane ($SESSION:1.1)
+log_info "Startuji CC (Claude Code) v pane $SESSION:1.1..."
+tmux send-keys -t "$SESSION:1.1" "cd $CLAUDE_DIR && export POOL_IPC_DIR=$IPC_DIR && export POOL_ADMIN_ID=CC && export AGENT_A_PANE=$SESSION:1.1 && export AGENT_B_PANE=$SESSION:1.2 && claude --dangerously-skip-permissions" Enter
 
 # Wait for CC to initialize
 log_info "Cekam na inicializaci CC (10s)..."
 sleep 10
 
-# Start CX in right pane (pool:1.2)
-log_info "Startuji CX (Codex) v pane pool:1.2..."
-tmux send-keys -t "$SESSION:1.2" "cd $CODEX_DIR && codex --yolo" Enter
+# Start CX in right pane ($SESSION:1.2)
+log_info "Startuji CX (Codex) v pane $SESSION:1.2..."
+tmux send-keys -t "$SESSION:1.2" "cd $CODEX_DIR && export POOL_IPC_DIR=$IPC_DIR && export POOL_ADMIN_ID=CX && export AGENT_A_PANE=$SESSION:1.1 && export AGENT_B_PANE=$SESSION:1.2 && codex --yolo" Enter
 
 # Wait for CX to initialize
 log_info "Cekam na inicializaci CX (15s)..."
@@ -131,7 +164,7 @@ HANDSHAKE_MSG="Ahoj CX! Jsem CC (Claude Code). Byl jsem prave spusten v poolu sp
 log_info "Posilam uvodni zpravu z CC do CX..."
 if command -v ping-b &>/dev/null; then
     # Use POOL_ADMIN_ID=CC to send as CC
-    POOL_ADMIN_ID="CC" ping-b "$HANDSHAKE_MSG"
+    POOL_IPC_DIR="$IPC_DIR" POOL_ADMIN_ID="CC" AGENT_B_PANE="$SESSION:1.2" ping-b "$HANDSHAKE_MSG"
     log_ok "Handshake odeslan!"
 else
     log_warn "ping-b nenalezen, rucne spust: ping-b \"zprava\""
@@ -139,7 +172,7 @@ fi
 
 # Also send via admin chat for record
 if command -v pool-msg &>/dev/null; then
-    pool-msg ALL "[system] Pool spusten - CC a CX jsou aktivni a propojeni" --from SYSTEM --priority high >/dev/null 2>&1 || true
+    pool-msg ALL "[system] $SESSION spusten - CC a CX jsou aktivni a propojeni" --from SYSTEM --priority high >/dev/null 2>&1 || true
 fi
 
 echo ""
@@ -148,11 +181,11 @@ log_ok "POOL JE PRIPRAVEN A AUTOMATICKY PROPOJEN!"
 echo "========================================="
 echo ""
 echo "Agenti komunikuji:"
-echo "  CC (Claude) v pool:1.1 - $CLAUDE_DIR"
-echo "  CX (Codex)  v pool:1.2 - $CODEX_DIR"
+echo "  CC (Claude) v $SESSION:1.1 - $CLAUDE_DIR"
+echo "  CX (Codex)  v $SESSION:1.2 - $CODEX_DIR"
 echo ""
 echo "Pripojeni k poolu:"
-echo "  tmux attach -t pool"
+echo "  tmux attach -t $SESSION"
 echo ""
 echo "Nebo sleduj chat:"
 echo "  pool-watch"

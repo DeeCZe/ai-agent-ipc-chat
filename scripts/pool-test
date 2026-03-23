@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # pool-test — Test IPC communication between CC and CX
-# Usage: pool-test
+# Usage: pool-test [--name pool-name]
 
 GREEN='\033[0;32m'
 RED='\033[0;31m'
@@ -13,7 +13,41 @@ PASS="${GREEN}✓${NC}"
 FAIL="${RED}✗${NC}"
 WARN="${YELLOW}⚠${NC}"
 
+# Parse arguments
+POOL_NAME=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --name)
+            POOL_NAME="$2"
+            shift 2
+            ;;
+        -h|--help)
+            echo "Usage: pool-test [--name pool-name]"
+            echo "       pool-test --name mypool"
+            echo ""
+            echo "If --name is not provided, auto-detects any pool-* tmux session."
+            exit 0
+            ;;
+        *)
+            shift
+            ;;
+    esac
+done
+
+# Determine session name
+if [[ -n "$POOL_NAME" ]]; then
+    SESSION="pool-${POOL_NAME}"
+else
+    # Auto-detect: find any pool-* tmux session
+    SESSION=$(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep '^pool-' | head -1 || echo "")
+    if [[ -z "$SESSION" ]]; then
+        SESSION="pool"
+    fi
+fi
+
 echo "=== Pool Communication Test ==="
+echo "Session: $SESSION"
 echo ""
 
 # Test 1: Check tmux
@@ -27,7 +61,7 @@ fi
 
 # Test 2: Check pool session
 printf "Test 2: Pool session existuje ... "
-if tmux has-session -t pool 2>/dev/null; then
+if tmux has-session -t "$SESSION" 2>/dev/null; then
     echo -e "$PASS"
 else
     echo -e "$FAIL (spust: pool-auto-start)"
@@ -35,8 +69,8 @@ else
 fi
 
 # Test 3: Check CC pane
-printf "Test 3: CC (Claude) bezi v pool:1.1 ... "
-CC_CMD=$(tmux list-panes -t pool:1.1 -F '#{pane_current_command}' 2>/dev/null || echo "")
+printf "Test 3: CC (Claude) bezi v $SESSION:1.1 ... "
+CC_CMD=$(tmux list-panes -t "$SESSION:1.1" -F '#{pane_current_command}' 2>/dev/null || echo "")
 if [[ "$CC_CMD" == "claude" ]]; then
     echo -e "$PASS"
 else
@@ -44,8 +78,8 @@ else
 fi
 
 # Test 4: Check CX pane
-printf "Test 4: CX (Codex) bezi v pool:1.2 ... "
-CX_CMD=$(tmux list-panes -t pool:1.2 -F '#{pane_current_command}' 2>/dev/null || echo "")
+printf "Test 4: CX (Codex) bezi v $SESSION:1.2 ... "
+CX_CMD=$(tmux list-panes -t "$SESSION:1.2" -F '#{pane_current_command}' 2>/dev/null || echo "")
 if [[ "$CX_CMD" == "codex" ]]; then
     echo -e "$PASS"
 else
@@ -114,7 +148,7 @@ echo ""
 echo "Pokud mas alespon 7/10 ✓, jsi pripraven pouzivat pool!"
 echo ""
 echo "Pripojeni k poolu:"
-echo "  tmux attach -t pool"
+echo "  tmux attach -t $SESSION"
 echo ""
 echo "Manualni ping:"
 echo "  ping-b \"zprava pro CX\""
