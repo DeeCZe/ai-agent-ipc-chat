@@ -1,11 +1,12 @@
 # Dual AI Admin IPC — Environment variables
-# Přidej toto do svého ~/.bashrc
+# Tyto proměnné se automaticky zapisují při instalaci (install.sh)
+# Pokud potřebuješ změnit, uprav hodnoty níže a spusť: source ~/.bashrc
 
-# === IPC Configuration ===
+# === Dual AI Admin IPC ===
 export POOL_ADMIN_ID="CC"
-export POOL_IPC_DIR="/root/projekty/creator/ipc"
-export POOL_IPC_LOG="/root/projekty/creator/ipc/admin-chat.log"
-export POOL_IPC_LOCK="/root/projekty/creator/ipc/.lock"
+export POOL_IPC_DIR="/cesta/k/tvemu/projektu/ipc"
+export POOL_IPC_LOG="/cesta/k/tvemu/projektu/ipc/admin-chat.log"
+export POOL_IPC_LOCK="/cesta/k/tvemu/projektu/ipc/.lock"
 
 # tmux pane targets
 export AGENT_A_PANE="pool:1.1"      # CC (Claude Code)
@@ -20,3 +21,4 @@ alias pn='pool-notify'
 alias pm='pool-msg'
 alias pstat='pool-status'
 alias pas='pool-auto-start'
+# === END IPC ===

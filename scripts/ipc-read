@@ -67,9 +67,17 @@ while IFS= read -r line; do
     fi
 done < "$INBOX"
 
-# Clear inbox after reading (not peeking)
+# Archive and clear inbox after reading (not peeking)
 if [[ "$MODE" != "--peek" ]]; then
+    ARCHIVE_DIR="$IPC_DIR/archive"
+    mkdir -p "$ARCHIVE_DIR" 2>/dev/null || true
+    ARCHIVE_FILE="$ARCHIVE_DIR/inbox-${WHO}-$(date +%Y%m%d).jsonl"
+    # Append to daily archive, then clear
+    cat "$INBOX" >> "$ARCHIVE_FILE" 2>/dev/null || true
     > "$INBOX" 2>/dev/null
-    # Also clear legacy
-    > "$LEGACY_INBOX" 2>/dev/null || true
+    # Also archive legacy
+    if [[ -f "$LEGACY_INBOX" && -s "$LEGACY_INBOX" ]]; then
+        cat "$LEGACY_INBOX" >> "$ARCHIVE_DIR/inbox-${WHO}-legacy-$(date +%Y%m%d).log" 2>/dev/null || true
+        > "$LEGACY_INBOX" 2>/dev/null || true
+    fi
 fi

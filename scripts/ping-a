@@ -33,10 +33,13 @@ check_cc() {
     local current_cmd
     current_cmd=$(tmux list-panes -t "$PANE_TARGET" -F '#{pane_current_command}' 2>/dev/null || echo "")
 
-    if [[ "$current_cmd" == "claude" ]]; then
+    # Accept any running process — agent can be claude, codex, node, etc.
+    if [[ -n "$current_cmd" && "$current_cmd" != "bash" && "$current_cmd" != "zsh" ]]; then
         echo "running"
-    else
+    elif [[ "$current_cmd" == "bash" || "$current_cmd" == "zsh" ]]; then
         echo "found_other:$current_cmd"
+    else
+        echo "not_running"
     fi
 }
 

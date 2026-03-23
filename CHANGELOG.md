@@ -6,6 +6,28 @@ Formát je založen na [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-03-20
+
+### Added
+- `install.sh` automaticky zapisuje env proměnné do `~/.bashrc` (žádný manuální setup)
+- `install.sh` automaticky vytváří/aktualizuje CLAUDE.md a AGENTS.md v cílovém projektu
+- Pokud CLAUDE.md/AGENTS.md existují, přidá jen IPC komunikační instrukce
+- Pokud neexistují, vytvoří je s kompletními IPC instrukcemi
+- `install.sh` přijímá cestu k projektu jako argument: `./install.sh /cesta/k/projektu`
+- `install.sh` se interaktivně zeptá na cestu pokud není zadána
+- `ipc-read` archivuje zprávy do `archive/inbox-{WHO}-{datum}.jsonl` místo mazání
+- Kontrola `jq` jako volitelné závislosti
+
+### Changed
+- Odstraněn hardcoded fallback `/root/projekty/creator/ipc` z `install.sh`
+- `ping-a` / `ping-b` — flexibilní detekce agentů (akceptuje jakýkoliv běžící proces, ne jen literal "claude"/"codex")
+- `.bashrc.example` aktualizován s dynamickými cestami a END markerem
+
+### Fixed
+- `install.sh` už neselhává na strojích kde `/root` není přístupný
+- `ping-b` už newarninguje když CX běží jako `node` místo `codex`
+- Zprávy se neztrácí — archivují se do denních souborů
+
 ## [1.3.0] - 2025-03-14
 
 ### Added

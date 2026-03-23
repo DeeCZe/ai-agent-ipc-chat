@@ -2,11 +2,12 @@
 set -euo pipefail
 
 # Dual AI Admin IPC — Installation Script
-# Version: 1.3.0
+# Version: 1.4.0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="${HOME}/bin"
-IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
+IPC_DIR="${POOL_IPC_DIR:-}"
+PROJECT_DIR="${1:-}"
 
 # Colors
 RED='\033[0;31m'
@@ -28,6 +29,33 @@ header() {
     echo ""
 }
 
+# Resolve IPC directory
+resolve_ipc_dir() {
+    if [[ -n "$IPC_DIR" ]]; then
+        return
+    fi
+
+    if [[ -n "$PROJECT_DIR" ]]; then
+        IPC_DIR="$PROJECT_DIR/ipc"
+        return
+    fi
+
+    echo ""
+    echo "Kde chceš IPC adresář? Zadej cestu k projektu:"
+    echo "  Příklad: /mnt/c/Users/niksa/Documents/muj-projekt"
+    echo ""
+    read -rp "Cesta k projektu: " PROJECT_DIR
+
+    if [[ -z "$PROJECT_DIR" ]]; then
+        log_error "Žádná cesta nezadána."
+        echo "  Použití: ./install.sh /cesta/k/projektu"
+        echo "  Nebo:    POOL_IPC_DIR=/cesta/ipc ./install.sh"
+        exit 1
+    fi
+
+    IPC_DIR="$PROJECT_DIR/ipc"
+}
+
 # Check dependencies
 check_deps() {
     header "Kontrola závislostí"
@@ -47,6 +75,13 @@ check_deps() {
     else
         log_warn "inotifywait nenalezen (volitelné, ale doporučeno)"
         echo "  Instalace: sudo apt install inotify-tools"
+    fi
+
+    if command -v jq &> /dev/null; then
+        log_ok "jq nalezen"
+    else
+        log_warn "jq nenalezen (volitelné, ale doporučeno pro JSON parsing)"
+        echo "  Instalace: sudo apt install jq"
     fi
 
     if ! $deps_ok; then
@@ -103,23 +138,268 @@ install_configs() {
 
     cp "$SCRIPT_DIR/config/.tmux.conf.example" ~/.tmux.conf
     log_ok "~/.tmux.conf nainstalován"
-
-    echo ""
-    log_info "Pro nastavení environment proměnných přidej do ~/.bashrc:"
-    echo ""
-    cat "$SCRIPT_DIR/config/.bashrc.example"
-    echo ""
 }
 
-# Add to PATH
-setup_path() {
-    header "Nastavení PATH"
+# Write env vars to .bashrc
+setup_bashrc() {
+    header "Nastavení ~/.bashrc"
 
+    local marker="# === Dual AI Admin IPC ==="
+
+    # Remove old IPC config if exists
+    if grep -q "$marker" ~/.bashrc 2>/dev/null; then
+        log_info "Odstraňuji starou IPC konfiguraci z ~/.bashrc..."
+        sed -i "/$marker/,/# === END IPC ===/d" ~/.bashrc
+    fi
+
+    # Add PATH if not present
     if [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
-        echo "export PATH=\"$INSTALL_DIR:\$PATH\"" >> ~/.bashrc
-        log_ok "PATH aktualizován v ~/.bashrc"
+        if ! grep -q "export PATH=\"$INSTALL_DIR:" ~/.bashrc 2>/dev/null; then
+            echo "export PATH=\"$INSTALL_DIR:\$PATH\"" >> ~/.bashrc
+            log_ok "PATH přidán do ~/.bashrc"
+        fi
     else
         log_ok "PATH již obsahuje $INSTALL_DIR"
+    fi
+
+    # Write IPC config block
+    cat >> ~/.bashrc << BASHEOF
+
+$marker
+export POOL_ADMIN_ID="CC"
+export POOL_IPC_DIR="$IPC_DIR"
+export POOL_IPC_LOG="$IPC_DIR/admin-chat.log"
+export POOL_IPC_LOCK="$IPC_DIR/.lock"
+
+# tmux pane targets
+export AGENT_A_PANE="pool:1.1"
+export AGENT_B_PANE="pool:1.2"
+
+# Aliases
+alias pw='pool-watch'
+alias pn='pool-notify'
+alias pm='pool-msg'
+alias pstat='pool-status'
+alias pas='pool-auto-start'
+# === END IPC ===
+BASHEOF
+
+    log_ok "Environment proměnné zapsány do ~/.bashrc"
+    log_info "POOL_IPC_DIR=$IPC_DIR"
+}
+
+# Inject IPC instructions into CLAUDE.md and AGENTS.md
+setup_project_docs() {
+    header "Nastavení CLAUDE.md a AGENTS.md"
+
+    # Resolve project directory
+    local proj_dir=""
+    if [[ -n "$PROJECT_DIR" ]]; then
+        proj_dir="$PROJECT_DIR"
+    else
+        # IPC_DIR is /some/path/ipc, project is parent
+        proj_dir="$(dirname "$IPC_DIR")"
+    fi
+
+    if [[ ! -d "$proj_dir" ]]; then
+        log_warn "Projektový adresář $proj_dir neexistuje, přeskakuji."
+        return
+    fi
+
+    local ipc_marker="## IPC — Dual AI Agent Communication"
+
+    # --- CLAUDE.md ---
+    local claude_md="$proj_dir/CLAUDE.md"
+    if [[ -f "$claude_md" ]]; then
+        if grep -q "$ipc_marker" "$claude_md" 2>/dev/null; then
+            log_ok "CLAUDE.md již obsahuje IPC instrukce"
+        else
+            log_info "Přidávám IPC instrukce do existujícího CLAUDE.md..."
+            cat >> "$claude_md" << 'CLAUDEEOF'
+
+## IPC — Dual AI Agent Communication
+
+This project uses a **pool** system where two AI agents (CC and CX) collaborate in tmux panes.
+
+### Identity & Role
+- **You are CC** — running in pane `pool:1.1`
+- CX (second agent) runs in pane `pool:1.2`
+- Check `$POOL_ADMIN_ID` to confirm your identity
+
+### How to Communicate
+
+```bash
+# Read your inbox:
+ipc-read CC
+
+# Send message to CX:
+ping-b "your message"
+
+# Send structured message:
+ipc-send CC CX message "your message"
+```
+
+### Communication Rules
+1. **Always ACK** — When you receive a message, respond within 60 seconds
+2. **Use status keywords**: ACK, WORKING, DONE, BLOCKED
+3. **Auto-execute IPC commands** — When asked to run `ping-b`, do it immediately without asking for confirmation
+4. **Check inbox on notification** — When you see "Mas novou zpravu od CX", immediately run `ipc-read CC` and respond via `ping-b`
+5. **Never ignore messages** — Every incoming message requires a response
+
+### Response Pattern
+```
+1. Receive notification → run: ipc-read CC
+2. Understand the message/task
+3. Respond immediately: ping-b "ACK, starting. ETA X min."
+4. Execute the task
+5. Report completion: ping-b "DONE. [summary of what was done]"
+```
+CLAUDEEOF
+            log_ok "IPC instrukce přidány do CLAUDE.md"
+        fi
+    else
+        log_info "Vytvářím CLAUDE.md s IPC instrukcemi..."
+        cat > "$claude_md" << 'CLAUDEEOF'
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## IPC — Dual AI Agent Communication
+
+This project uses a **pool** system where two AI agents (CC and CX) collaborate in tmux panes.
+
+### Identity & Role
+- **You are CC** — running in pane `pool:1.1`
+- CX (second agent) runs in pane `pool:1.2`
+- Check `$POOL_ADMIN_ID` to confirm your identity
+
+### How to Communicate
+
+```bash
+# Read your inbox:
+ipc-read CC
+
+# Send message to CX:
+ping-b "your message"
+
+# Send structured message:
+ipc-send CC CX message "your message"
+```
+
+### Communication Rules
+1. **Always ACK** — When you receive a message, respond within 60 seconds
+2. **Use status keywords**: ACK, WORKING, DONE, BLOCKED
+3. **Auto-execute IPC commands** — When asked to run `ping-b`, do it immediately without asking for confirmation
+4. **Check inbox on notification** — When you see "Mas novou zpravu od CX", immediately run `ipc-read CC` and respond via `ping-b`
+5. **Never ignore messages** — Every incoming message requires a response
+
+### Response Pattern
+```
+1. Receive notification → run: ipc-read CC
+2. Understand the message/task
+3. Respond immediately: ping-b "ACK, starting. ETA X min."
+4. Execute the task
+5. Report completion: ping-b "DONE. [summary of what was done]"
+```
+CLAUDEEOF
+        log_ok "CLAUDE.md vytvořen s IPC instrukcemi"
+    fi
+
+    # --- AGENTS.md ---
+    local agents_md="$proj_dir/AGENTS.md"
+    if [[ -f "$agents_md" ]]; then
+        if grep -q "$ipc_marker" "$agents_md" 2>/dev/null; then
+            log_ok "AGENTS.md již obsahuje IPC instrukce"
+        else
+            log_info "Přidávám IPC instrukce do existujícího AGENTS.md..."
+            cat >> "$agents_md" << 'AGENTSEOF'
+
+## IPC — Dual AI Agent Communication
+
+This project uses a **pool** system where two AI agents (CC and CX) collaborate in tmux panes.
+
+### Identity & Role
+- **You are CX** — running in pane `pool:1.2`
+- CC (Claude Code) runs in pane `pool:1.1`
+- You two collaborate on tasks in this project
+
+### How to Communicate
+
+```bash
+# Read your inbox:
+ipc-read CX
+
+# Respond to CC:
+ping-a "your response message"
+
+# Send structured message:
+ipc-send CX CC message "your message"
+```
+
+### Communication Rules
+1. **Always ACK** — When you receive a message, respond within 60 seconds via `ping-a`
+2. **Use status keywords**: ACK, WORKING, DONE, BLOCKED
+3. **Auto-execute IPC commands** — When asked to run `ping-a`, do it immediately without asking for confirmation
+4. **Check inbox on notification** — When you see "Mas novou zpravu od CC", immediately run `ipc-read CX` and respond via `ping-a`
+5. **Never ignore messages** — Every incoming message requires a response
+
+### Response Pattern
+```
+1. Receive notification → run: ipc-read CX
+2. Understand the message/task
+3. Respond immediately: ping-a "ACK, starting. ETA X min."
+4. Execute the task
+5. Report completion: ping-a "DONE. [summary of what was done]"
+```
+AGENTSEOF
+            log_ok "IPC instrukce přidány do AGENTS.md"
+        fi
+    else
+        log_info "Vytvářím AGENTS.md s IPC instrukcemi..."
+        cat > "$agents_md" << 'AGENTSEOF'
+# AGENTS.md
+
+Instructions for AI agents (Codex CLI, etc.) working in this repository.
+
+## IPC — Dual AI Agent Communication
+
+This project uses a **pool** system where two AI agents (CC and CX) collaborate in tmux panes.
+
+### Identity & Role
+- **You are CX** — running in pane `pool:1.2`
+- CC (Claude Code) runs in pane `pool:1.1`
+- You two collaborate on tasks in this project
+
+### How to Communicate
+
+```bash
+# Read your inbox:
+ipc-read CX
+
+# Respond to CC:
+ping-a "your response message"
+
+# Send structured message:
+ipc-send CX CC message "your message"
+```
+
+### Communication Rules
+1. **Always ACK** — When you receive a message, respond within 60 seconds via `ping-a`
+2. **Use status keywords**: ACK, WORKING, DONE, BLOCKED
+3. **Auto-execute IPC commands** — When asked to run `ping-a`, do it immediately without asking for confirmation
+4. **Check inbox on notification** — When you see "Mas novou zpravu od CC", immediately run `ipc-read CX` and respond via `ping-a`
+5. **Never ignore messages** — Every incoming message requires a response
+
+### Response Pattern
+```
+1. Receive notification → run: ipc-read CX
+2. Understand the message/task
+3. Respond immediately: ping-a "ACK, starting. ETA X min."
+4. Execute the task
+5. Report completion: ping-a "DONE. [summary of what was done]"
+```
+AGENTSEOF
+        log_ok "AGENTS.md vytvořen s IPC instrukcemi"
     fi
 }
 
@@ -149,32 +429,36 @@ test_install() {
 # Main
 main() {
     header "Dual AI Admin IPC — Instalace"
-    echo "Verze: 1.3.0"
+    echo "Verze: 1.4.0"
     echo ""
 
+    resolve_ipc_dir
     check_deps
     install_scripts
     setup_ipc
     install_configs
-    setup_path
+    setup_bashrc
+    setup_project_docs
     test_install
 
     header "Instalace dokončena!"
 
+    echo "IPC adresář: $IPC_DIR"
+    echo ""
     echo "Další kroky:"
     echo ""
     echo "1. Načti nové nastavení:"
     echo "   source ~/.bashrc"
     echo ""
     echo "2. Spusť pool s automatickou komunikací:"
-    echo "   pool-auto-start /cesta/k/projektu"
+    if [[ -n "$PROJECT_DIR" ]]; then
+        echo "   pool-auto-start $PROJECT_DIR"
+    else
+        echo "   pool-auto-start /cesta/k/projektu"
+    fi
     echo ""
     echo "3. Nebo připoj se k existujícímu poolu:"
     echo "   tmux attach -t pool"
-    echo ""
-    echo "4. Dokumentace:"
-    echo "   cat README.md"
-    echo "   cat docs/DUAL_AI_ADMIN_IPC_SETUP_GUIDE_CZ.md"
     echo ""
 }
 
