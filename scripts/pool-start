@@ -101,9 +101,18 @@ sleep 3
 # Start Agent B (Codex) in right pane
 tmux send-keys -t "$SESSION:1.2" "cd $CODEX_DIR && $CODEX_CMD" Enter
 
-# Wait for both to initialize before returning
-echo "Waiting for agents to initialize..."
-sleep 15
+# Wait for both to initialize (dynamic detection with timeout)
+echo -n "Waiting for agents to initialize"
+for i in {1..15}; do
+    sleep 1
+    echo -n "."
+    # Check if both panes have active processes (claude, codex, or node)
+    cmds=$(tmux list-panes -t "$SESSION:admin" -F '#{pane_current_command}' 2>/dev/null | tr '\n' ' ')
+    if [[ "$cmds" == *"claude"* && "$cmds" == *"node"* ]]; then
+        break
+    fi
+done
+echo " done"
 
 echo ""
 echo "=== Pool started ==="
