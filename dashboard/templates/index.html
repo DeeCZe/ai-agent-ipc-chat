@@ -1,0 +1,2366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pool Dashboard</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5/css/xterm.css">
+<style>
+:root {
+  --bg: #0d1117;
+  --surface: #161b22;
+  --surface2: #1c2128;
+  --surface3: #21262d;
+  --border: #30363d;
+  --border-active: #58a6ff;
+  --text: #e6edf3;
+  --text-dim: #8b949e;
+  --text-dimmer: #484f58;
+  --accent: #58a6ff;
+  --green: #3fb950;
+  --yellow: #d29922;
+  --red: #f85149;
+  --cyan: #39d2c0;
+  --purple: #bc8cff;
+  --orange: #d18616;
+  --mono: 'SF Mono', 'Cascadia Code', 'Fira Code', 'JetBrains Mono', Consolas, monospace;
+  --sans: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --radius: 8px;
+  --radius-sm: 6px;
+  --gap: 12px;
+  --header-h: 52px;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; }
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ============= HEADER ============= */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  height: var(--header-h);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+  z-index: 50;
+}
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.header h1 {
+  font-size: 16px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.header .dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  display: inline-block;
+  animation: pulse 2s infinite;
+}
+.dot-red { background: var(--red) !important; animation: none !important; }
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.header-center {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.layout-select {
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: var(--sans);
+}
+.layout-select:hover { border-color: var(--accent); }
+.layout-select:focus { outline: none; border-color: var(--accent); }
+
+.sound-toggle, .notif-toggle {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+.sound-toggle.active, .notif-toggle.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ============= MOBILE TABS ============= */
+.mobile-tabs {
+  display: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.mobile-tabs button {
+  flex: 1;
+  padding: 10px 14px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-family: var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mobile-tabs button.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+/* ============= LAYOUT GRID ============= */
+.layout-container {
+  height: calc(100vh - var(--header-h));
+  display: grid;
+  gap: var(--gap);
+  padding: var(--gap);
+  overflow: hidden;
+}
+
+/* Overview layout (default) */
+.layout-overview {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "pools   pools"
+    "messages detail";
+}
+/* Focus layout */
+.layout-focus {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  grid-template-areas:
+    "terminal messages"
+    "terminal controls";
+}
+/* Dual layout */
+.layout-dual {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  grid-template-areas:
+    "terminal1 terminal2"
+    "messages  messages";
+}
+/* Command layout */
+.layout-command {
+  grid-template-columns: 1fr;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    "pools"
+    "messages"
+    "controls";
+}
+
+/* Panel base */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.panel-header {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-dim);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+}
+.panel-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.panel-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.panel-body {
+  padding: 10px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Grid areas */
+.panel-pools    { grid-area: pools; }
+.panel-messages { grid-area: messages; }
+.panel-detail   { grid-area: detail; }
+.panel-terminal { grid-area: terminal; }
+.panel-terminal1 { grid-area: terminal1; }
+.panel-terminal2 { grid-area: terminal2; }
+.panel-controls { grid-area: controls; }
+
+/* ============= POOL CARDS ============= */
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+.pool-card {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+  position: relative;
+}
+.pool-card:hover {
+  border-color: var(--accent);
+  background: #1f2937;
+}
+.pool-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.card-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+.card-session {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-family: var(--mono);
+}
+.card-agents {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.agent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: var(--mono);
+  background: rgba(255,255,255,0.06);
+  border: 1px solid var(--border);
+}
+.agent-badge .sdot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.sdot-active  { background: var(--green); }
+.sdot-idle    { background: var(--yellow); }
+.sdot-off     { background: var(--red); }
+.sdot-cc      { background: var(--green); }
+.sdot-cx      { background: var(--cyan); }
+.sdot-default { background: var(--purple); }
+
+.card-meta {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.card-meta span { display: flex; align-items: center; gap: 3px; }
+.unread-badge {
+  background: var(--yellow);
+  color: #000;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 10px;
+}
+.card-hover-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: none;
+  gap: 4px;
+}
+.pool-card:hover .card-hover-actions { display: flex; }
+.card-action-btn {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-dim);
+  font-size: 10px;
+  cursor: pointer;
+  font-family: var(--sans);
+}
+.card-action-btn:hover { border-color: var(--accent); color: var(--text); }
+.card-action-btn.danger:hover { border-color: var(--red); color: var(--red); }
+
+/* New Pool Card */
+.new-pool-card {
+  background: transparent;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+  transition: border-color 0.15s, color 0.15s;
+  min-height: 80px;
+}
+.new-pool-card:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.new-pool-card .plus {
+  font-size: 20px;
+  font-weight: 300;
+}
+.no-pools {
+  text-align: center;
+  padding: 30px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+.no-pools code {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--accent);
+  font-family: var(--mono);
+}
+
+/* ============= MESSAGE TIMELINE ============= */
+.msg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.msg-item {
+  padding: 5px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: var(--mono);
+  line-height: 1.6;
+  background: var(--surface2);
+  word-break: break-word;
+}
+.msg-item.new-msg {
+  animation: msgFlash 0.6s ease;
+}
+@keyframes msgFlash {
+  0% { background: rgba(88, 166, 255, 0.15); }
+  100% { background: var(--surface2); }
+}
+.msg-time {
+  color: var(--text-dimmer);
+  font-size: 10px;
+  margin-right: 5px;
+}
+.msg-from {
+  font-weight: 600;
+  color: var(--accent);
+}
+.msg-from.from-cc { color: var(--green); }
+.msg-from.from-cx { color: var(--cyan); }
+.msg-from.from-human { color: var(--yellow); }
+.msg-to { color: var(--text-dim); }
+.msg-text { color: var(--text); }
+.msg-pool-tag {
+  color: var(--purple);
+  font-size: 10px;
+  margin-left: 4px;
+}
+.msg-filter-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.msg-filter-bar select {
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 11px;
+  font-family: var(--sans);
+}
+.pin-bottom-btn {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 11px;
+}
+.pin-bottom-btn.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+/* ============= TERMINAL PANEL ============= */
+.terminal-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.terminal-select {
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 11px;
+  font-family: var(--mono);
+}
+.terminal-select:focus { outline: none; border-color: var(--accent); }
+.conn-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.conn-connected { background: var(--green); }
+.conn-disconnected { background: var(--red); }
+.conn-connecting { background: var(--yellow); animation: pulse 1s infinite; }
+.readonly-badge {
+  font-size: 10px;
+  color: var(--yellow);
+  border: 1px solid var(--yellow);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.terminal-wrapper {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: #000;
+}
+.terminal-wrapper .xterm {
+  height: 100%;
+  padding: 4px;
+}
+.terminal-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  font-size: 14px;
+  background: rgba(0,0,0,0.7);
+  z-index: 5;
+}
+.ro-toggle {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 10px;
+}
+.ro-toggle.active { color: var(--yellow); border-color: var(--yellow); }
+
+/* ============= POOL DETAIL ============= */
+.detail-info {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.detail-row {
+  display: flex;
+  gap: 8px;
+}
+.detail-label {
+  font-size: 11px;
+  color: var(--text-dim);
+  min-width: 72px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.detail-value {
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.detail-agents-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.detail-agent {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  background: var(--surface2);
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+.detail-agent-name {
+  font-weight: 600;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.detail-agent-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.detail-agent-actions {
+  display: flex;
+  gap: 4px;
+}
+
+/* ============= CONTROLS PANEL ============= */
+.controls-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.btn {
+  padding: 6px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+  font-family: var(--sans);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.btn:hover {
+  border-color: var(--accent);
+  background: #1f2937;
+}
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.btn-danger { border-color: rgba(248,81,73,0.4); color: var(--red); }
+.btn-danger:hover { background: rgba(248,81,73,0.12); border-color: var(--red); }
+.btn-primary { border-color: rgba(88,166,255,0.4); color: var(--accent); }
+.btn-primary:hover { background: rgba(88,166,255,0.12); border-color: var(--accent); }
+.btn-success { border-color: rgba(63,185,80,0.4); color: var(--green); }
+.btn-success:hover { background: rgba(63,185,80,0.12); border-color: var(--green); }
+.btn-sm { padding: 3px 10px; font-size: 11px; }
+
+/* ============= MODALS ============= */
+.modal-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.65);
+  z-index: 200;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(2px);
+}
+.modal-overlay.active { display: flex; }
+.modal {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 24px;
+  width: 480px;
+  max-width: 92vw;
+  max-height: 88vh;
+  overflow-y: auto;
+  box-shadow: 0 16px 48px rgba(0,0,0,0.4);
+}
+.modal h3 {
+  margin-bottom: 16px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.modal label {
+  display: block;
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-bottom: 4px;
+  margin-top: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.modal-input, .modal select, .modal textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 13px;
+  font-family: var(--sans);
+}
+.modal-input:focus, .modal select:focus, .modal textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.modal textarea {
+  height: 80px;
+  resize: vertical;
+  font-family: var(--mono);
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.autocomplete-list {
+  position: absolute;
+  z-index: 210;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  max-height: 180px;
+  overflow-y: auto;
+  width: 100%;
+  left: 0;
+  top: 100%;
+  margin-top: 2px;
+}
+.autocomplete-item {
+  padding: 6px 10px;
+  font-size: 12px;
+  font-family: var(--mono);
+  cursor: pointer;
+  color: var(--text);
+}
+.autocomplete-item:hover, .autocomplete-item.selected {
+  background: rgba(88,166,255,0.12);
+}
+.agent-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+.agent-row input, .agent-row select {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.agent-row .remove-agent-row {
+  background: none;
+  border: none;
+  color: var(--red);
+  cursor: pointer;
+  font-size: 16px;
+  padding: 2px 6px;
+}
+.add-agent-row-btn {
+  background: none;
+  border: 1px dashed var(--border);
+  color: var(--text-dim);
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  margin-top: 6px;
+  width: 100%;
+}
+.add-agent-row-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Confirm dialog */
+.confirm-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.65);
+  z-index: 300;
+  align-items: center;
+  justify-content: center;
+}
+.confirm-overlay.active { display: flex; }
+.confirm-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 24px;
+  width: 380px;
+  max-width: 90vw;
+  text-align: center;
+}
+.confirm-box p {
+  margin-bottom: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.confirm-box .confirm-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+/* ============= TOAST ============= */
+.toast-container {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.toast {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 16px;
+  font-size: 13px;
+  color: var(--text);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  animation: toastIn 0.3s ease;
+  max-width: 340px;
+}
+.toast.toast-success { border-left: 3px solid var(--green); }
+.toast.toast-error   { border-left: 3px solid var(--red); }
+.toast.toast-info    { border-left: 3px solid var(--accent); }
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ============= AUTH PROMPT ============= */
+.auth-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.8);
+  z-index: 500;
+  align-items: center;
+  justify-content: center;
+}
+.auth-overlay.active { display: flex; }
+.auth-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 32px;
+  width: 380px;
+  max-width: 90vw;
+  text-align: center;
+}
+.auth-box h3 { margin-bottom: 8px; }
+.auth-box p { color: var(--text-dim); font-size: 13px; margin-bottom: 16px; }
+.auth-box input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 14px;
+  font-family: var(--mono);
+  text-align: center;
+  margin-bottom: 12px;
+}
+.auth-box input:focus { outline: none; border-color: var(--accent); }
+
+/* ============= RESPONSIVE ============= */
+@media (max-width: 768px) {
+  .header-center { display: none; }
+  .header h1 { font-size: 14px; }
+  .mobile-tabs { display: flex; }
+  .layout-container {
+    display: block;
+    height: calc(100vh - var(--header-h) - 44px);
+    padding: 8px;
+    overflow-y: auto;
+  }
+  .layout-container > .panel {
+    display: none;
+    height: 100%;
+  }
+  .layout-container > .panel.mobile-visible {
+    display: flex;
+  }
+  .cards-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (min-width: 769px) and (max-width: 1024px) {
+  .cards-grid {
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  }
+}
+</style>
+</head>
+<body>
+
+<!-- ============= HEADER ============= -->
+<div class="header">
+  <div class="header-left">
+    <h1><span class="dot" id="sse-dot"></span> Pool Dashboard</h1>
+    <span id="pool-count" style="font-size:12px; color:var(--text-dim)">0 pools</span>
+  </div>
+  <div class="header-center">
+    <label style="font-size:12px; color:var(--text-dim); margin-right:4px;">Layout:</label>
+    <select class="layout-select" id="layout-select" onchange="setLayout(this.value)">
+      <option value="overview">Overview</option>
+      <option value="focus">Focus</option>
+      <option value="dual">Dual Terminal</option>
+      <option value="command">Command</option>
+    </select>
+  </div>
+  <div class="header-right">
+    <button class="notif-toggle" id="notif-toggle" onclick="toggleNotifications()" title="Browser notifications">N</button>
+    <button class="sound-toggle" id="sound-toggle" onclick="toggleSound()" title="Sound on new message">S</button>
+    <span id="last-update">--</span>
+  </div>
+</div>
+
+<!-- ============= MOBILE TABS ============= -->
+<div class="mobile-tabs" id="mobile-tabs">
+  <button class="active" onclick="showMobileTab('pools')">Pools</button>
+  <button onclick="showMobileTab('messages')">Messages</button>
+  <button onclick="showMobileTab('terminal')">Terminal</button>
+  <button onclick="showMobileTab('controls')">Controls</button>
+</div>
+
+<!-- ============= LAYOUT CONTAINER ============= -->
+<div class="layout-container" id="layout-container">
+
+  <!-- POOL CARDS PANEL -->
+  <div class="panel panel-pools mobile-visible" id="panel-pools" data-mobile-tab="pools">
+    <div class="panel-header">
+      <span>Active Pools</span>
+      <div class="panel-header-right">
+        <span id="total-unread" style="display:none" class="unread-badge"></span>
+      </div>
+    </div>
+    <div class="panel-body">
+      <div id="cards-container" class="cards-grid">
+        <div class="no-pools">Loading pools...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MESSAGES PANEL -->
+  <div class="panel panel-messages" id="panel-messages" data-mobile-tab="messages">
+    <div class="panel-header">
+      <div class="panel-header-left">
+        <span>Messages</span>
+        <span id="msg-pool-name" style="color:var(--accent); font-size:11px; text-transform:none; letter-spacing:0;"></span>
+      </div>
+      <div class="panel-header-right">
+        <div class="msg-filter-bar">
+          <select id="msg-filter-pool" onchange="applyMsgFilter()" title="Filter by pool">
+            <option value="">All Pools</option>
+          </select>
+          <select id="msg-filter-agent" onchange="applyMsgFilter()" title="Filter by agent">
+            <option value="">All Agents</option>
+          </select>
+        </div>
+        <button class="pin-bottom-btn active" id="pin-bottom-btn" onclick="togglePinBottom()" title="Auto-scroll">&#8595;</button>
+      </div>
+    </div>
+    <div class="panel-body" id="msg-scroll">
+      <div id="msg-container" class="msg-list">
+        <div class="empty-state">Select a pool to view messages</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- POOL DETAIL PANEL -->
+  <div class="panel panel-detail" id="panel-detail" data-mobile-tab="controls">
+    <div class="panel-header">
+      <span>Pool Detail</span>
+    </div>
+    <div class="panel-body">
+      <div id="detail-container">
+        <div class="empty-state">Select a pool to view details</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TERMINAL PANEL 1 -->
+  <div class="panel panel-terminal" id="panel-terminal" data-mobile-tab="terminal" style="display:none;">
+    <div class="panel-header">
+      <div class="panel-header-left">
+        <span>Terminal</span>
+        <span class="conn-dot conn-disconnected" id="term1-status"></span>
+        <span id="term1-readonly" class="readonly-badge" style="display:none">READ-ONLY</span>
+      </div>
+      <div class="panel-header-right terminal-controls">
+        <select class="terminal-select" id="term1-select" onchange="connectTerminal(1)">
+          <option value="">Select agent...</option>
+        </select>
+        <button class="ro-toggle" id="term1-ro-toggle" onclick="toggleReadOnly(1)" title="Toggle read-only">RO</button>
+      </div>
+    </div>
+    <div class="terminal-wrapper" id="term1-wrapper">
+      <div class="terminal-overlay" id="term1-overlay">Select a pool and agent to connect</div>
+      <div id="term1-container"></div>
+    </div>
+  </div>
+
+  <!-- TERMINAL PANEL 2 (for Dual layout) -->
+  <div class="panel panel-terminal1" id="panel-terminal1" style="display:none;">
+    <div class="panel-header">
+      <div class="panel-header-left">
+        <span>Terminal 1</span>
+        <span class="conn-dot conn-disconnected" id="term-d1-status"></span>
+      </div>
+      <div class="panel-header-right terminal-controls">
+        <select class="terminal-select" id="term-d1-select" onchange="connectTerminal('d1')">
+          <option value="">Select agent...</option>
+        </select>
+        <button class="ro-toggle" id="term-d1-ro-toggle" onclick="toggleReadOnly('d1')" title="Toggle read-only">RO</button>
+      </div>
+    </div>
+    <div class="terminal-wrapper" id="term-d1-wrapper">
+      <div class="terminal-overlay" id="term-d1-overlay">Select a pool and agent to connect</div>
+      <div id="term-d1-container"></div>
+    </div>
+  </div>
+
+  <div class="panel panel-terminal2" id="panel-terminal2" style="display:none;">
+    <div class="panel-header">
+      <div class="panel-header-left">
+        <span>Terminal 2</span>
+        <span class="conn-dot conn-disconnected" id="term-d2-status"></span>
+      </div>
+      <div class="panel-header-right terminal-controls">
+        <select class="terminal-select" id="term-d2-select" onchange="connectTerminal('d2')">
+          <option value="">Select agent...</option>
+        </select>
+        <button class="ro-toggle" id="term-d2-ro-toggle" onclick="toggleReadOnly('d2')" title="Toggle read-only">RO</button>
+      </div>
+    </div>
+    <div class="terminal-wrapper" id="term-d2-wrapper">
+      <div class="terminal-overlay" id="term-d2-overlay">Select a pool and agent to connect</div>
+      <div id="term-d2-container"></div>
+    </div>
+  </div>
+
+  <!-- CONTROLS PANEL -->
+  <div class="panel panel-controls" id="panel-controls" data-mobile-tab="controls" style="display:none;">
+    <div class="panel-header"><span>Controls</span></div>
+    <div class="panel-body">
+      <div class="controls-grid" id="controls-container">
+        <button class="btn btn-primary" onclick="openNewPoolModal()">+ New Pool</button>
+        <button class="btn" onclick="openSendModal()" id="btn-send-msg" disabled>Send Message</button>
+        <button class="btn btn-success" onclick="doRestart()" id="btn-restart" disabled>Restart Pool</button>
+        <button class="btn btn-danger" onclick="doStop()" id="btn-stop" disabled>Stop Pool</button>
+        <button class="btn" onclick="openAddAgentModal()" id="btn-add-agent" disabled>+ Add Agent</button>
+        <button class="btn btn-danger btn-sm" onclick="openRemoveAgentModal()" id="btn-remove-agent" disabled>- Remove Agent</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ============= NEW POOL MODAL ============= -->
+<div class="modal-overlay" id="new-pool-modal">
+  <div class="modal">
+    <h3>Create New Pool</h3>
+    <label>Project Directory</label>
+    <div style="position:relative">
+      <input type="text" class="modal-input" id="np-project-dir" placeholder="/root/projekty/myapp" autocomplete="off" oninput="fetchProjectSuggestions(this.value)">
+      <div class="autocomplete-list" id="np-autocomplete" style="display:none"></div>
+    </div>
+    <label>Pool Name</label>
+    <input type="text" class="modal-input" id="np-name" placeholder="myapp">
+    <label>Agents</label>
+    <div id="np-agents">
+      <div class="agent-row">
+        <input type="text" placeholder="ID (e.g. CC)" value="CC">
+        <select>
+          <option value="claude">Claude Code</option>
+          <option value="codex">Codex CLI</option>
+        </select>
+        <button class="remove-agent-row" onclick="removeAgentRow(this)" title="Remove">&times;</button>
+      </div>
+      <div class="agent-row">
+        <input type="text" placeholder="ID (e.g. CX)" value="CX">
+        <select>
+          <option value="codex">Codex CLI</option>
+          <option value="claude">Claude Code</option>
+        </select>
+        <button class="remove-agent-row" onclick="removeAgentRow(this)" title="Remove">&times;</button>
+      </div>
+    </div>
+    <button class="add-agent-row-btn" onclick="addAgentRow()">+ Add Agent</button>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeAllModals()">Cancel</button>
+      <button class="btn btn-primary" id="np-create-btn" onclick="doCreatePool()">Create Pool</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============= SEND MESSAGE MODAL ============= -->
+<div class="modal-overlay" id="send-modal">
+  <div class="modal">
+    <h3>Send Message</h3>
+    <label>Pool</label>
+    <input type="text" class="modal-input" id="modal-pool" readonly>
+    <label>Target</label>
+    <select id="modal-target" class="modal-input">
+      <option value="ALL">ALL (broadcast)</option>
+    </select>
+    <label>Message</label>
+    <textarea id="modal-message" placeholder="Type your message..."></textarea>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeAllModals()">Cancel</button>
+      <button class="btn btn-primary" id="send-btn" onclick="doSend()">Send</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============= ADD AGENT MODAL ============= -->
+<div class="modal-overlay" id="add-agent-modal">
+  <div class="modal">
+    <h3>Add Agent to Pool</h3>
+    <label>Agent ID</label>
+    <input type="text" class="modal-input" id="aa-id" placeholder="e.g. reviewer">
+    <label>Agent Type</label>
+    <select id="aa-type" class="modal-input">
+      <option value="claude">Claude Code</option>
+      <option value="codex">Codex CLI</option>
+    </select>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeAllModals()">Cancel</button>
+      <button class="btn btn-primary" onclick="doAddAgent()">Add Agent</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============= REMOVE AGENT MODAL ============= -->
+<div class="modal-overlay" id="remove-agent-modal">
+  <div class="modal">
+    <h3>Remove Agent from Pool</h3>
+    <label>Select Agent</label>
+    <select id="ra-agent" class="modal-input"></select>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeAllModals()">Cancel</button>
+      <button class="btn btn-danger" onclick="doRemoveAgent()">Remove Agent</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============= CONFIRM DIALOG ============= -->
+<div class="confirm-overlay" id="confirm-dialog">
+  <div class="confirm-box">
+    <p id="confirm-text">Are you sure?</p>
+    <div class="confirm-actions">
+      <button class="btn" onclick="confirmResolve(false)">Cancel</button>
+      <button class="btn btn-danger" id="confirm-ok-btn" onclick="confirmResolve(true)">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============= AUTH PROMPT ============= -->
+<div class="auth-overlay" id="auth-overlay">
+  <div class="auth-box">
+    <h3>Authentication Required</h3>
+    <p>This dashboard requires a token to access.</p>
+    <input type="password" id="auth-token-input" placeholder="Enter token...">
+    <button class="btn btn-primary" onclick="submitAuthToken()" style="width:100%">Authenticate</button>
+  </div>
+</div>
+
+<!-- ============= TOAST CONTAINER ============= -->
+<div class="toast-container" id="toast-container"></div>
+
+<!-- ============= SCRIPTS ============= -->
+<script src="https://cdn.jsdelivr.net/npm/xterm@5/lib/xterm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-web-links@0.11.0/lib/addon-web-links.min.js"></script>
+<script>
+// ============================================================
+//  STATE
+// ============================================================
+let pools = [];
+let selectedPool = null;
+let poolDetail = null;
+let allMessages = [];
+let pinBottom = true;
+let soundEnabled = false;
+let notifEnabled = false;
+let authToken = localStorage.getItem('dashboard_token') || '';
+let currentLayout = localStorage.getItem('dashboard_layout') || 'overview';
+let sseConnected = false;
+let eventSource = null;
+
+// Terminal state
+const terminals = {};  // key: termId -> { term, fitAddon, ws, readOnly, session, pane }
+
+// Confirm promise
+let confirmResolveFn = null;
+
+// ============================================================
+//  AUTH
+// ============================================================
+function getAuthParam() {
+  return authToken ? '?token=' + encodeURIComponent(authToken) : '';
+}
+function getAuthHeader() {
+  return authToken ? { 'Authorization': 'Bearer ' + authToken } : {};
+}
+function submitAuthToken() {
+  authToken = document.getElementById('auth-token-input').value.trim();
+  if (authToken) {
+    localStorage.setItem('dashboard_token', authToken);
+    document.getElementById('auth-overlay').classList.remove('active');
+    connectSSE();
+  }
+}
+function handle401() {
+  document.getElementById('auth-overlay').classList.add('active');
+  document.getElementById('auth-token-input').focus();
+}
+
+// ============================================================
+//  API HELPERS
+// ============================================================
+async function apiFetch(url, opts = {}) {
+  const headers = { ...getAuthHeader(), ...(opts.headers || {}) };
+  const res = await fetch(url + (url.includes('?') ? '&' : '?') + (authToken ? 'token=' + encodeURIComponent(authToken) : ''), { ...opts, headers });
+  if (res.status === 401) { handle401(); throw new Error('Unauthorized'); }
+  return res;
+}
+async function apiJSON(url, opts = {}) {
+  const res = await apiFetch(url, opts);
+  return res.json();
+}
+async function apiPost(url, body) {
+  return apiFetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+}
+
+// ============================================================
+//  SSE CONNECTION
+// ============================================================
+function connectSSE() {
+  if (eventSource) { eventSource.close(); eventSource = null; }
+  const url = '/stream' + getAuthParam();
+  eventSource = new EventSource(url);
+
+  eventSource.addEventListener('pools', (e) => {
+    try {
+      pools = JSON.parse(e.data);
+      renderCards();
+      updateHeader();
+      updateTerminalSelectors();
+      updateMsgFilterPools();
+      updateControlButtons();
+      if (selectedPool) {
+        const still = pools.find(p => p.pool === selectedPool || p.session === selectedPool);
+        if (!still) {
+          selectedPool = null;
+          poolDetail = null;
+          renderDetail();
+        }
+      }
+      sseConnected = true;
+      document.getElementById('sse-dot').classList.remove('dot-red');
+    } catch(err) {
+      console.error('SSE pools parse error:', err);
+    }
+  });
+
+  eventSource.addEventListener('message', (e) => {
+    try {
+      const msg = JSON.parse(e.data);
+      // Add to allMessages, keep last 500
+      allMessages.push(msg);
+      if (allMessages.length > 500) allMessages = allMessages.slice(-500);
+      renderMessages();
+      notifyNewMessage(msg);
+    } catch(err) {
+      console.error('SSE message parse error:', err);
+    }
+  });
+
+  eventSource.addEventListener('unread', (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      // Update unread counts on pool cards
+      pools.forEach(p => {
+        if (data[p.pool]) {
+          p.agents.forEach(a => {
+            if (data[p.pool][a.id] !== undefined) a.unread = data[p.pool][a.id];
+          });
+          p.total_unread = Object.values(data[p.pool]).reduce((s, v) => s + v, 0);
+        }
+      });
+      renderCards();
+      updateHeader();
+    } catch(err) {}
+  });
+
+  eventSource.onopen = () => {
+    sseConnected = true;
+    document.getElementById('sse-dot').classList.remove('dot-red');
+  };
+
+  eventSource.onerror = () => {
+    sseConnected = false;
+    document.getElementById('sse-dot').classList.add('dot-red');
+    eventSource.close();
+    eventSource = null;
+    setTimeout(connectSSE, 3000);
+  };
+}
+
+// ============================================================
+//  LAYOUT SYSTEM
+// ============================================================
+function setLayout(layout) {
+  currentLayout = layout;
+  localStorage.setItem('dashboard_layout', layout);
+  document.getElementById('layout-select').value = layout;
+  applyLayout();
+}
+
+function applyLayout() {
+  const container = document.getElementById('layout-container');
+  // Remove all layout classes
+  container.className = 'layout-container layout-' + currentLayout;
+
+  // Show/hide panels based on layout
+  const panelPools = document.getElementById('panel-pools');
+  const panelMessages = document.getElementById('panel-messages');
+  const panelDetail = document.getElementById('panel-detail');
+  const panelTerminal = document.getElementById('panel-terminal');
+  const panelTerminal1 = document.getElementById('panel-terminal1');
+  const panelTerminal2 = document.getElementById('panel-terminal2');
+  const panelControls = document.getElementById('panel-controls');
+
+  // Hide all optional panels first
+  [panelPools, panelMessages, panelDetail, panelTerminal, panelTerminal1, panelTerminal2, panelControls]
+    .forEach(p => p.style.display = 'none');
+
+  switch (currentLayout) {
+    case 'overview':
+      panelPools.style.display = '';
+      panelMessages.style.display = '';
+      panelDetail.style.display = '';
+      break;
+    case 'focus':
+      panelTerminal.style.display = '';
+      panelMessages.style.display = '';
+      panelControls.style.display = '';
+      break;
+    case 'dual':
+      panelTerminal1.style.display = '';
+      panelTerminal2.style.display = '';
+      panelMessages.style.display = '';
+      break;
+    case 'command':
+      panelPools.style.display = '';
+      panelMessages.style.display = '';
+      panelControls.style.display = '';
+      break;
+  }
+
+  // Fit terminals after layout change
+  requestAnimationFrame(() => {
+    Object.values(terminals).forEach(t => {
+      if (t.fitAddon && t.term) {
+        try { t.fitAddon.fit(); } catch(e) {}
+      }
+    });
+  });
+}
+
+// ============================================================
+//  MOBILE TABS
+// ============================================================
+function showMobileTab(tab) {
+  const buttons = document.querySelectorAll('.mobile-tabs button');
+  buttons.forEach(b => b.classList.remove('active'));
+  event.target.classList.add('active');
+
+  const panels = document.querySelectorAll('.layout-container > .panel');
+  panels.forEach(p => {
+    p.classList.remove('mobile-visible');
+    if (p.dataset.mobileTab === tab) {
+      p.classList.add('mobile-visible');
+      p.style.display = '';
+    }
+  });
+
+  // Special: terminal needs to show in terminal tab
+  if (tab === 'terminal') {
+    document.getElementById('panel-terminal').style.display = '';
+    document.getElementById('panel-terminal').classList.add('mobile-visible');
+    requestAnimationFrame(() => {
+      Object.values(terminals).forEach(t => {
+        if (t.fitAddon) try { t.fitAddon.fit(); } catch(e) {}
+      });
+    });
+  }
+}
+
+// ============================================================
+//  POOL CARDS
+// ============================================================
+function renderCards() {
+  const container = document.getElementById('cards-container');
+  if (pools.length === 0) {
+    container.innerHTML = `
+      <div class="no-pools">
+        No active pools found.
+        <code>pool-auto-start /path/to/project --name mypool</code>
+      </div>
+      <div class="new-pool-card" onclick="openNewPoolModal()">
+        <span class="plus">+</span> New Pool
+      </div>`;
+    return;
+  }
+
+  const cards = pools.map(p => {
+    const isActive = (selectedPool === p.pool || selectedPool === p.session);
+    return `
+      <div class="pool-card ${isActive ? 'active' : ''}" onclick="selectPool('${esc(p.pool)}', '${esc(p.session)}')">
+        <div class="card-hover-actions">
+          <button class="card-action-btn" onclick="event.stopPropagation(); doRestartPool('${esc(p.session)}', '${esc(p.pool)}')">Restart</button>
+          <button class="card-action-btn danger" onclick="event.stopPropagation(); doStopPool('${esc(p.session)}', '${esc(p.pool)}')">Stop</button>
+        </div>
+        <div class="card-top">
+          <span class="card-name">${esc(p.pool)}</span>
+          <span class="card-session">${esc(p.session)}</span>
+        </div>
+        <div class="card-agents">
+          ${(p.agents || []).map(a => {
+            const dotClass = getStatusDotClass(a);
+            return `<span class="agent-badge">
+              <span class="sdot ${dotClass}"></span>
+              ${esc(a.id)}
+              <span style="color:var(--text-dim); font-size:10px">${esc(a.status || '')}</span>
+              ${a.unread > 0 ? `<span class="unread-badge">${a.unread}</span>` : ''}
+            </span>`;
+          }).join('')}
+        </div>
+        <div class="card-meta">
+          <span>msgs: ${p.total_msgs || 0}</span>
+          <span>last: ${esc(p.last_activity || '-')}</span>
+          ${p.total_unread > 0 ? `<span><span class="unread-badge">${p.total_unread}</span> unread</span>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+
+  container.innerHTML = cards + `
+    <div class="new-pool-card" onclick="openNewPoolModal()">
+      <span class="plus">+</span> New Pool
+    </div>`;
+}
+
+function getStatusDotClass(agent) {
+  const s = (agent.status || '').toUpperCase();
+  const id = (agent.id || '').toUpperCase();
+  if (s === 'OFF' || s === 'DEAD') return 'sdot-off';
+  if (s === 'IDLE') return 'sdot-idle';
+  if (id === 'CC') return 'sdot-cc';
+  if (id === 'CX') return 'sdot-cx';
+  if (s === 'ACTIVE' || s === 'RUNNING') return 'sdot-active';
+  return 'sdot-default';
+}
+
+// ============================================================
+//  SELECT POOL
+// ============================================================
+async function selectPool(poolName, session) {
+  selectedPool = poolName;
+  renderCards();
+  updateControlButtons();
+
+  try {
+    const data = await apiJSON(`/api/pool/${encodeURIComponent(poolName)}`);
+    poolDetail = data;
+    renderDetail();
+
+    // Load messages for pool
+    try {
+      const msgs = await apiJSON(`/api/messages/${encodeURIComponent(poolName)}?limit=100`);
+      if (Array.isArray(msgs)) {
+        // Merge into allMessages, avoiding duplicates by time+from
+        msgs.forEach(m => {
+          const exists = allMessages.some(existing =>
+            existing.time === m.time && existing.from === m.from && existing.text === m.text
+          );
+          if (!exists) allMessages.push(m);
+        });
+        // Sort and trim
+        allMessages.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+        if (allMessages.length > 500) allMessages = allMessages.slice(-500);
+      }
+    } catch(e) {}
+    renderMessages();
+
+    document.getElementById('msg-pool-name').textContent = poolName;
+  } catch(err) {
+    if (err.message !== 'Unauthorized') {
+      console.error('Detail fetch error:', err);
+      toast('Failed to load pool details', 'error');
+    }
+  }
+}
+
+// ============================================================
+//  POOL DETAIL
+// ============================================================
+function renderDetail() {
+  const container = document.getElementById('detail-container');
+  if (!poolDetail) {
+    container.innerHTML = '<div class="empty-state">Select a pool to view details</div>';
+    return;
+  }
+
+  const p = poolDetail;
+  const reg = p.registry || {};
+
+  container.innerHTML = `
+    <div class="detail-info">
+      <div class="detail-row">
+        <span class="detail-label">Pool</span>
+        <span class="detail-value">${esc(p.pool)}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Session</span>
+        <span class="detail-value">${esc(p.session)}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">IPC Dir</span>
+        <span class="detail-value" style="word-break:break-all">${esc(p.ipc_dir || '-')}</span>
+      </div>
+      ${reg.project_dir ? `
+      <div class="detail-row">
+        <span class="detail-label">Project</span>
+        <span class="detail-value" style="word-break:break-all">${esc(reg.project_dir)}</span>
+      </div>` : ''}
+      ${reg.created ? `
+      <div class="detail-row">
+        <span class="detail-label">Created</span>
+        <span class="detail-value">${esc(reg.created)}</span>
+      </div>` : ''}
+
+      <div style="margin-top:6px">
+        <div class="detail-label" style="margin-bottom:6px">Agents</div>
+        <div class="detail-agents-list">
+          ${(p.agents || []).map(a => `
+            <div class="detail-agent">
+              <div style="display:flex; align-items:center; gap:6px">
+                <span class="sdot ${getStatusDotClass(a)}" style="width:8px; height:8px; border-radius:50; display:inline-block"></span>
+                <span class="detail-agent-name">${esc(a.id)}</span>
+                <span style="font-size:11px; color:var(--text-dim)">${esc(a.status || '')}</span>
+              </div>
+              <div class="detail-agent-meta">
+                ${a.unread > 0 ? `<span class="unread-badge">${a.unread}</span>` : '<span>0 unread</span>'}
+                <span style="font-family:var(--mono); font-size:10px">pane ${esc(String(a.pane || '?'))}</span>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="controls-grid" style="margin-top:10px">
+        <button class="btn btn-primary btn-sm" onclick="openSendModal('${escAttr(p.pool)}')">Send Message</button>
+        <button class="btn btn-sm" onclick="copyAttach('${escAttr(p.session)}')">Copy Attach Cmd</button>
+        <button class="btn btn-success btn-sm" onclick="doRestartPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Restart</button>
+        <button class="btn btn-danger btn-sm" onclick="doStopPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Stop Pool</button>
+      </div>
+    </div>`;
+}
+
+// ============================================================
+//  MESSAGES
+// ============================================================
+function renderMessages() {
+  const container = document.getElementById('msg-container');
+
+  // Filter messages
+  const filterPool = document.getElementById('msg-filter-pool').value;
+  const filterAgent = document.getElementById('msg-filter-agent').value;
+
+  let msgs = allMessages;
+  if (selectedPool && !filterPool) {
+    msgs = msgs.filter(m => !m.pool || m.pool === selectedPool);
+  }
+  if (filterPool) {
+    msgs = msgs.filter(m => m.pool === filterPool);
+  }
+  if (filterAgent) {
+    msgs = msgs.filter(m => m.from === filterAgent || m.to === filterAgent);
+  }
+
+  if (msgs.length === 0) {
+    container.innerHTML = selectedPool
+      ? '<div class="empty-state">No messages yet</div>'
+      : '<div class="empty-state">Select a pool to view messages</div>';
+    return;
+  }
+
+  // Show last 200 messages
+  const display = msgs.slice(-200);
+
+  container.innerHTML = display.map(m => {
+    const timeStr = m.time ? formatTime(m.time) : '';
+    const fromClass = getFromClass(m.from);
+    return `<div class="msg-item">
+      <span class="msg-time">${esc(timeStr)}</span>
+      ${m.from ? `<span class="msg-from ${fromClass}">${esc(m.from)}</span>` : ''}
+      ${m.to ? `<span class="msg-to"> &rarr; ${esc(m.to)}</span>` : ''}
+      <span class="msg-text"> ${esc(m.text || m.message || '')}</span>
+      ${m.pool ? `<span class="msg-pool-tag">[${esc(m.pool)}]</span>` : ''}
+    </div>`;
+  }).join('');
+
+  // Auto-scroll
+  if (pinBottom) {
+    const scroll = document.getElementById('msg-scroll');
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+}
+
+function getFromClass(from) {
+  if (!from) return '';
+  const f = from.toUpperCase();
+  if (f === 'CC') return 'from-cc';
+  if (f === 'CX') return 'from-cx';
+  if (f === 'HUMAN' || f === 'ADMIN') return 'from-human';
+  return '';
+}
+
+function formatTime(ts) {
+  const match = ts.match(/(\d{2}:\d{2}:\d{2})/);
+  return match ? match[1] : ts;
+}
+
+function applyMsgFilter() {
+  renderMessages();
+}
+
+function togglePinBottom() {
+  pinBottom = !pinBottom;
+  const btn = document.getElementById('pin-bottom-btn');
+  btn.classList.toggle('active', pinBottom);
+  if (pinBottom) {
+    const scroll = document.getElementById('msg-scroll');
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+}
+
+function updateMsgFilterPools() {
+  const sel = document.getElementById('msg-filter-pool');
+  const current = sel.value;
+  const opts = '<option value="">All Pools</option>' +
+    pools.map(p => `<option value="${esc(p.pool)}">${esc(p.pool)}</option>`).join('');
+  sel.innerHTML = opts;
+  sel.value = current;
+}
+
+// ============================================================
+//  NOTIFICATIONS
+// ============================================================
+function toggleNotifications() {
+  if (!notifEnabled && Notification.permission !== 'granted') {
+    Notification.requestPermission().then(p => {
+      if (p === 'granted') {
+        notifEnabled = true;
+        document.getElementById('notif-toggle').classList.add('active');
+      }
+    });
+  } else {
+    notifEnabled = !notifEnabled;
+    document.getElementById('notif-toggle').classList.toggle('active', notifEnabled);
+  }
+}
+
+function toggleSound() {
+  soundEnabled = !soundEnabled;
+  document.getElementById('sound-toggle').classList.toggle('active', soundEnabled);
+}
+
+function notifyNewMessage(msg) {
+  if (notifEnabled && document.hidden) {
+    try {
+      new Notification('Pool Dashboard', {
+        body: `${msg.from || '?'}: ${(msg.text || msg.message || '').substring(0, 100)}`,
+        icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="%2358a6ff"/></svg>'
+      });
+    } catch(e) {}
+  }
+  if (soundEnabled) {
+    playNotifSound();
+  }
+}
+
+function playNotifSound() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.frequency.value = 800;
+    osc.type = 'sine';
+    gain.gain.value = 0.1;
+    osc.start();
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+    osc.stop(ctx.currentTime + 0.15);
+  } catch(e) {}
+}
+
+// ============================================================
+//  TERMINAL PANEL
+// ============================================================
+function initTerminal(termId) {
+  if (terminals[termId]) return terminals[termId];
+
+  const containerId = termId === 1 ? 'term1-container' :
+                      termId === 'd1' ? 'term-d1-container' : 'term-d2-container';
+  const container = document.getElementById(containerId);
+  if (!container) return null;
+
+  const term = new Terminal({
+    fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace",
+    fontSize: 13,
+    theme: {
+      background: '#0d1117',
+      foreground: '#e6edf3',
+      cursor: '#e6edf3',
+      selectionBackground: 'rgba(88, 166, 255, 0.3)',
+      black: '#484f58',
+      red: '#f85149',
+      green: '#3fb950',
+      yellow: '#d29922',
+      blue: '#58a6ff',
+      magenta: '#bc8cff',
+      cyan: '#39d2c0',
+      white: '#e6edf3',
+      brightBlack: '#6e7681',
+      brightRed: '#ffa198',
+      brightGreen: '#56d364',
+      brightYellow: '#e3b341',
+      brightBlue: '#79c0ff',
+      brightMagenta: '#d2a8ff',
+      brightCyan: '#56d4dd',
+      brightWhite: '#ffffff'
+    },
+    cursorBlink: true,
+    scrollback: 1000,
+    convertEol: true,
+    allowProposedApi: true
+  });
+
+  const fitAddon = new FitAddon.FitAddon();
+  term.loadAddon(fitAddon);
+
+  try {
+    const webLinksAddon = new WebLinksAddon.WebLinksAddon();
+    term.loadAddon(webLinksAddon);
+  } catch(e) {}
+
+  term.open(container);
+
+  // Defer fit to ensure container has dimensions
+  requestAnimationFrame(() => {
+    try { fitAddon.fit(); } catch(e) {}
+  });
+
+  const state = {
+    term,
+    fitAddon,
+    ws: null,
+    readOnly: false,
+    session: null,
+    pane: null
+  };
+
+  // Input handling
+  term.onData((data) => {
+    if (state.readOnly) return;
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: 'input', data: data }));
+    }
+  });
+
+  term.onKey(({ key, domEvent }) => {
+    if (state.readOnly) return;
+    // Special keys
+    if (domEvent.key === 'Enter' && state.ws && state.ws.readyState === WebSocket.OPEN) {
+      // Let onData handle it — Enter is already in data stream
+    }
+  });
+
+  terminals[termId] = state;
+  return state;
+}
+
+function connectTerminal(termId) {
+  const selectId = termId === 1 ? 'term1-select' :
+                   termId === 'd1' ? 'term-d1-select' : 'term-d2-select';
+  const sel = document.getElementById(selectId);
+  const val = sel.value;
+  if (!val) return;
+
+  const [session, paneIdx] = val.split('|');
+  if (!session || !paneIdx) return;
+
+  const state = initTerminal(termId) || terminals[termId];
+  if (!state) return;
+
+  // Close existing connection
+  if (state.ws) {
+    state.ws.close();
+    state.ws = null;
+  }
+
+  state.session = session;
+  state.pane = paneIdx;
+
+  // Clear terminal
+  state.term.clear();
+  state.term.write('\r\n  Connecting to ' + session + ' pane ' + paneIdx + '...\r\n\r\n');
+
+  // Set status
+  setTermStatus(termId, 'connecting');
+  hideTermOverlay(termId);
+
+  // Connect WebSocket
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const roParam = state.readOnly ? '&readonly=1' : '';
+  const wsUrl = `${proto}//${location.host}/ws/term/${encodeURIComponent(session)}/${paneIdx}${getAuthParam()}${roParam}`;
+
+  try {
+    const ws = new WebSocket(wsUrl);
+    state.ws = ws;
+
+    ws.onopen = () => {
+      setTermStatus(termId, 'connected');
+      state.term.clear();
+      // Send resize
+      ws.send(JSON.stringify({
+        type: 'resize',
+        cols: state.term.cols,
+        rows: state.term.rows
+      }));
+    };
+
+    ws.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === 'output' && msg.content) {
+          state.term.write(msg.content);
+        } else if (msg.type === 'output' && msg.lines) {
+          msg.lines.forEach(line => state.term.write(line + '\r\n'));
+        }
+      } catch(e) {
+        // Raw text fallback
+        state.term.write(evt.data);
+      }
+    };
+
+    ws.onclose = () => {
+      setTermStatus(termId, 'disconnected');
+      state.term.write('\r\n\x1b[31m  Connection closed.\x1b[0m\r\n');
+    };
+
+    ws.onerror = () => {
+      setTermStatus(termId, 'disconnected');
+    };
+  } catch(e) {
+    setTermStatus(termId, 'disconnected');
+    state.term.write('\r\n\x1b[31m  Connection failed: ' + e.message + '\x1b[0m\r\n');
+  }
+}
+
+function setTermStatus(termId, status) {
+  const id = termId === 1 ? 'term1-status' :
+             termId === 'd1' ? 'term-d1-status' : 'term-d2-status';
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.className = 'conn-dot conn-' + status;
+}
+
+function hideTermOverlay(termId) {
+  const id = termId === 1 ? 'term1-overlay' :
+             termId === 'd1' ? 'term-d1-overlay' : 'term-d2-overlay';
+  const el = document.getElementById(id);
+  if (el) el.style.display = 'none';
+}
+
+function toggleReadOnly(termId) {
+  const state = terminals[termId];
+  if (!state) return;
+  state.readOnly = !state.readOnly;
+
+  const btnId = termId === 1 ? 'term1-ro-toggle' :
+                termId === 'd1' ? 'term-d1-ro-toggle' : 'term-d2-ro-toggle';
+  document.getElementById(btnId).classList.toggle('active', state.readOnly);
+
+  const roId = termId === 1 ? 'term1-readonly' : null;
+  if (roId) {
+    document.getElementById(roId).style.display = state.readOnly ? '' : 'none';
+  }
+}
+
+function updateTerminalSelectors() {
+  const selectors = ['term1-select', 'term-d1-select', 'term-d2-select'];
+  selectors.forEach(selId => {
+    const sel = document.getElementById(selId);
+    if (!sel) return;
+    const current = sel.value;
+    let opts = '<option value="">Select agent...</option>';
+    pools.forEach(p => {
+      (p.agents || []).forEach(a => {
+        const pane = a.pane || (a.id === 'CC' ? '1' : a.id === 'CX' ? '2' : '1');
+        const val = `${p.session}|${pane}`;
+        const label = `${p.pool} / ${a.id}`;
+        opts += `<option value="${esc(val)}">${esc(label)}</option>`;
+      });
+    });
+    sel.innerHTML = opts;
+    // Restore selection if still valid
+    if (current) {
+      const exists = Array.from(sel.options).some(o => o.value === current);
+      if (exists) sel.value = current;
+    }
+  });
+}
+
+// Resize terminals on window resize
+window.addEventListener('resize', () => {
+  Object.values(terminals).forEach(t => {
+    if (t.fitAddon && t.term) {
+      try { t.fitAddon.fit(); } catch(e) {}
+      // Notify server of resize
+      if (t.ws && t.ws.readyState === WebSocket.OPEN) {
+        t.ws.send(JSON.stringify({
+          type: 'resize',
+          cols: t.term.cols,
+          rows: t.term.rows
+        }));
+      }
+    }
+  });
+});
+
+// ============================================================
+//  HEADER
+// ============================================================
+function updateHeader() {
+  document.getElementById('pool-count').textContent = `${pools.length} pool${pools.length !== 1 ? 's' : ''}`;
+  document.getElementById('last-update').textContent = new Date().toLocaleTimeString();
+
+  const totalUnread = pools.reduce((s, p) => s + (p.total_unread || 0), 0);
+  const badge = document.getElementById('total-unread');
+  if (totalUnread > 0) {
+    badge.textContent = totalUnread;
+    badge.style.display = '';
+  } else {
+    badge.style.display = 'none';
+  }
+}
+
+function updateControlButtons() {
+  const hasPool = !!selectedPool;
+  document.getElementById('btn-send-msg').disabled = !hasPool;
+  document.getElementById('btn-restart').disabled = !hasPool;
+  document.getElementById('btn-stop').disabled = !hasPool;
+  document.getElementById('btn-add-agent').disabled = !hasPool;
+  document.getElementById('btn-remove-agent').disabled = !hasPool;
+}
+
+// ============================================================
+//  SEND MESSAGE
+// ============================================================
+function openSendModal(poolName) {
+  const pn = poolName || selectedPool;
+  if (!pn) { toast('Select a pool first', 'error'); return; }
+
+  document.getElementById('modal-pool').value = pn;
+  const sel = document.getElementById('modal-target');
+  sel.innerHTML = '<option value="ALL">ALL (broadcast)</option>';
+
+  // Add agent targets
+  if (poolDetail && poolDetail.agents) {
+    poolDetail.agents.forEach(a => {
+      sel.innerHTML += `<option value="${esc(a.id)}">${esc(a.id)}</option>`;
+    });
+  }
+
+  document.getElementById('modal-message').value = '';
+  document.getElementById('send-modal').classList.add('active');
+  document.getElementById('modal-message').focus();
+}
+
+async function doSend() {
+  const pool = document.getElementById('modal-pool').value;
+  const target = document.getElementById('modal-target').value;
+  const message = document.getElementById('modal-message').value.trim();
+  if (!message) return;
+
+  const btn = document.getElementById('send-btn');
+  btn.textContent = 'Sending...';
+  btn.disabled = true;
+
+  try {
+    const res = await apiPost('/api/send', { pool, target, message });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      closeAllModals();
+      toast('Message sent', 'success');
+    } else {
+      toast('Failed: ' + (data.error || 'unknown error'), 'error');
+    }
+  } catch(err) {
+    if (err.message !== 'Unauthorized') toast('Send error: ' + err.message, 'error');
+  } finally {
+    btn.textContent = 'Send';
+    btn.disabled = false;
+  }
+}
+
+// ============================================================
+//  NEW POOL
+// ============================================================
+function openNewPoolModal() {
+  document.getElementById('np-project-dir').value = '';
+  document.getElementById('np-name').value = '';
+  document.getElementById('np-autocomplete').style.display = 'none';
+  // Reset agents to default
+  document.getElementById('np-agents').innerHTML = `
+    <div class="agent-row">
+      <input type="text" placeholder="ID (e.g. CC)" value="CC">
+      <select>
+        <option value="claude">Claude Code</option>
+        <option value="codex">Codex CLI</option>
+      </select>
+      <button class="remove-agent-row" onclick="removeAgentRow(this)" title="Remove">&times;</button>
+    </div>
+    <div class="agent-row">
+      <input type="text" placeholder="ID (e.g. CX)" value="CX">
+      <select>
+        <option value="codex">Codex CLI</option>
+        <option value="claude">Claude Code</option>
+      </select>
+      <button class="remove-agent-row" onclick="removeAgentRow(this)" title="Remove">&times;</button>
+    </div>`;
+  document.getElementById('new-pool-modal').classList.add('active');
+  document.getElementById('np-project-dir').focus();
+}
+
+function addAgentRow() {
+  const container = document.getElementById('np-agents');
+  const row = document.createElement('div');
+  row.className = 'agent-row';
+  row.innerHTML = `
+    <input type="text" placeholder="ID">
+    <select>
+      <option value="claude">Claude Code</option>
+      <option value="codex">Codex CLI</option>
+    </select>
+    <button class="remove-agent-row" onclick="removeAgentRow(this)" title="Remove">&times;</button>`;
+  container.appendChild(row);
+}
+
+function removeAgentRow(btn) {
+  const row = btn.parentElement;
+  const container = row.parentElement;
+  if (container.children.length > 1) {
+    row.remove();
+  }
+}
+
+let projectSuggestTimeout = null;
+async function fetchProjectSuggestions(val) {
+  clearTimeout(projectSuggestTimeout);
+  if (!val || val.length < 2) {
+    document.getElementById('np-autocomplete').style.display = 'none';
+    return;
+  }
+  projectSuggestTimeout = setTimeout(async () => {
+    try {
+      const data = await apiJSON('/api/projects?q=' + encodeURIComponent(val));
+      const list = document.getElementById('np-autocomplete');
+      if (Array.isArray(data) && data.length > 0) {
+        list.innerHTML = data.map(d =>
+          `<div class="autocomplete-item" onclick="selectProject('${escAttr(d)}')">${esc(d)}</div>`
+        ).join('');
+        list.style.display = '';
+      } else {
+        list.style.display = 'none';
+      }
+    } catch(e) {
+      document.getElementById('np-autocomplete').style.display = 'none';
+    }
+  }, 300);
+}
+
+function selectProject(path) {
+  document.getElementById('np-project-dir').value = path;
+  document.getElementById('np-autocomplete').style.display = 'none';
+  // Auto-fill pool name from directory name
+  const parts = path.replace(/\/+$/, '').split('/');
+  const name = parts[parts.length - 1] || '';
+  if (!document.getElementById('np-name').value) {
+    document.getElementById('np-name').value = name;
+  }
+}
+
+async function doCreatePool() {
+  const projectDir = document.getElementById('np-project-dir').value.trim();
+  const name = document.getElementById('np-name').value.trim();
+  if (!projectDir) { toast('Project directory is required', 'error'); return; }
+  if (!name) { toast('Pool name is required', 'error'); return; }
+
+  // Collect agents
+  const rows = document.querySelectorAll('#np-agents .agent-row');
+  const agents = [];
+  rows.forEach(row => {
+    const id = row.querySelector('input').value.trim();
+    const type = row.querySelector('select').value;
+    if (id) agents.push(id + ':' + type);
+  });
+
+  if (agents.length === 0) { toast('At least one agent is required', 'error'); return; }
+
+  const btn = document.getElementById('np-create-btn');
+  btn.textContent = 'Creating...';
+  btn.disabled = true;
+
+  try {
+    const res = await apiPost('/api/pool/start', {
+      project_dir: projectDir,
+      name: name,
+      agents: agents.join(',')
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      closeAllModals();
+      toast('Pool "' + name + '" created', 'success');
+    } else {
+      toast('Failed: ' + (data.error || 'unknown error'), 'error');
+    }
+  } catch(err) {
+    if (err.message !== 'Unauthorized') toast('Error: ' + err.message, 'error');
+  } finally {
+    btn.textContent = 'Create Pool';
+    btn.disabled = false;
+  }
+}
+
+// ============================================================
+//  POOL LIFECYCLE
+// ============================================================
+async function doStop() {
+  if (!selectedPool || !poolDetail) return;
+  doStopPool(poolDetail.session, poolDetail.pool);
+}
+
+async function doRestart() {
+  if (!selectedPool || !poolDetail) return;
+  doRestartPool(poolDetail.session, poolDetail.pool);
+}
+
+async function doStopPool(session, poolName) {
+  const confirmed = await confirmDialog(`Stop pool "${poolName}"? This will kill the tmux session and all agents.`);
+  if (!confirmed) return;
+
+  try {
+    const res = await apiPost('/api/pool/stop', { session });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      toast('Pool "' + poolName + '" stopped', 'success');
+      if (selectedPool === poolName) {
+        selectedPool = null;
+        poolDetail = null;
+        renderDetail();
+      }
+    } else {
+      toast('Failed: ' + (data.error || 'unknown'), 'error');
+    }
+  } catch(err) {
+    if (err.message !== 'Unauthorized') toast('Error: ' + err.message, 'error');
+  }
+}
+
+async function doRestartPool(session, poolName) {
+  const confirmed = await confirmDialog(`Restart pool "${poolName}"? This will stop and re-create the pool.`);
+  if (!confirmed) return;
+
+  try {
+    const res = await apiPost('/api/pool/restart', { session, pool: poolName });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      toast('Pool "' + poolName + '" restarting...', 'info');
+    } else {
+      toast('Failed: ' + (data.error || 'unknown'), 'error');
+    }
+  } catch(err) {
+    if (err.message !== 'Unauthorized') toast('Error: ' + err.message, 'error');
+  }
+}
+
+// ============================================================
+//  ADD / REMOVE AGENT
+// ============================================================
+function openAddAgentModal() {
+  if (!selectedPool || !poolDetail) { toast('Select a pool first', 'error'); return; }
+  document.getElementById('aa-id').value = '';
+  document.getElementById('add-agent-modal').classList.add('active');
+  document.getElementById('aa-id').focus();
+}
+
+async function doAddAgent() {
+  const id = document.getElementById('aa-id').value.trim();
+  const type = document.getElementById('aa-type').value;
+  if (!id) { toast('Agent ID is required', 'error'); return; }
+
+  try {
+    const res = await apiPost('/api/pool/add-agent', {
+      session: poolDetail.session,
+      id: id,
+      type: type
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      closeAllModals();
+      toast('Agent "' + id + '" added', 'success');
+      selectPool(selectedPool, poolDetail.session);
+    } else {
+      toast('Failed: ' + (data.error || 'unknown'), 'error');
+    }
+  } catch(err) {
+    if (err.message !== 'Unauthorized') toast('Error: ' + err.message, 'error');
+  }
+}
+
+function openRemoveAgentModal() {
+  if (!selectedPool || !poolDetail) { toast('Select a pool first', 'error'); return; }
+  const sel = document.getElementById('ra-agent');
+  sel.innerHTML = '';
+  (poolDetail.agents || []).forEach(a => {
+    sel.innerHTML += `<option value="${esc(a.id)}">${esc(a.id)} (${esc(a.status || 'unknown')})</option>`;
+  });
+  document.getElementById('remove-agent-modal').classList.add('active');
+}
+
+async function doRemoveAgent() {
+  const agentId = document.getElementById('ra-agent').value;
+  if (!agentId) return;
+
+  const confirmed = await confirmDialog(`Remove agent "${agentId}" from pool "${poolDetail.pool}"?`);
+  if (!confirmed) return;
+
+  try {
+    const res = await apiPost('/api/pool/remove-agent', {
+      session: poolDetail.session,
+      agent_id: agentId
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      closeAllModals();
+      toast('Agent "' + agentId + '" removed', 'success');
+      selectPool(selectedPool, poolDetail.session);
+    } else {
+      toast('Failed: ' + (data.error || 'unknown'), 'error');
+    }
+  } catch(err) {
+    if (err.message !== 'Unauthorized') toast('Error: ' + err.message, 'error');
+  }
+}
+
+// ============================================================
+//  COPY ATTACH
+// ============================================================
+function copyAttach(session) {
+  const cmd = `tmux attach -t ${session}`;
+  navigator.clipboard.writeText(cmd).then(() => {
+    toast('Copied: ' + cmd, 'success');
+  }).catch(() => {
+    prompt('Copy this command:', cmd);
+  });
+}
+
+// ============================================================
+//  CONFIRM DIALOG
+// ============================================================
+function confirmDialog(text) {
+  return new Promise((resolve) => {
+    document.getElementById('confirm-text').textContent = text;
+    document.getElementById('confirm-dialog').classList.add('active');
+    confirmResolveFn = resolve;
+  });
+}
+
+function confirmResolve(value) {
+  document.getElementById('confirm-dialog').classList.remove('active');
+  if (confirmResolveFn) {
+    confirmResolveFn(value);
+    confirmResolveFn = null;
+  }
+}
+
+// ============================================================
+//  MODALS
+// ============================================================
+function closeAllModals() {
+  document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('active'));
+}
+
+// ============================================================
+//  TOAST
+// ============================================================
+function toast(msg, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast toast-${type}`;
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.3s';
+    setTimeout(() => el.remove(), 300);
+  }, 3500);
+}
+
+// ============================================================
+//  UTILITIES
+// ============================================================
+function esc(s) {
+  if (s === null || s === undefined) return '';
+  const d = document.createElement('div');
+  d.textContent = String(s);
+  return d.innerHTML;
+}
+
+function escAttr(s) {
+  return esc(s).replace(/'/g, '&#39;').replace(/"/g, '&quot;');
+}
+
+// ============================================================
+//  AUTO-REFRESH MESSAGES (fallback if SSE message events not coming)
+// ============================================================
+setInterval(async () => {
+  if (!selectedPool) return;
+  try {
+    const res = await apiFetch(`/api/messages/${encodeURIComponent(selectedPool)}?limit=50`);
+    if (res.ok) {
+      const msgs = await res.json();
+      if (Array.isArray(msgs) && msgs.length > 0) {
+        let added = false;
+        msgs.forEach(m => {
+          const exists = allMessages.some(existing =>
+            existing.time === m.time && existing.from === m.from && existing.text === m.text
+          );
+          if (!exists) {
+            allMessages.push(m);
+            added = true;
+          }
+        });
+        if (added) {
+          allMessages.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+          if (allMessages.length > 500) allMessages = allMessages.slice(-500);
+          renderMessages();
+        }
+      }
+    }
+  } catch(e) {}
+}, 10000);
+
+// ============================================================
+//  INIT
+// ============================================================
+function init() {
+  // Restore layout
+  if (currentLayout) {
+    document.getElementById('layout-select').value = currentLayout;
+  }
+  applyLayout();
+
+  // Connect SSE
+  connectSSE();
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeAllModals();
+      confirmResolve(false);
+    }
+  });
+
+  // Close autocomplete on outside click
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#np-project-dir') && !e.target.closest('#np-autocomplete')) {
+      document.getElementById('np-autocomplete').style.display = 'none';
+    }
+  });
+}
+
+init();
+</script>
+</body>
+</html>
