@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Dual AI Admin IPC — Installation Script
-# Version: 1.5.0
+# Version: 2.1.0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="${HOME}/bin"
@@ -93,6 +93,13 @@ check_deps() {
         echo "  Instalace: sudo apt install jq"
     fi
 
+    if command -v pip3 &> /dev/null; then
+        log_info "Instalace flask-sock (vyžadováno pro dashboard)..."
+        pip3 install --break-system-packages flask-sock 2>/dev/null || log_warn "flask-sock install failed"
+    else
+        log_warn "pip3 nenalezen — flask-sock nenainstalován (volitelné pro dashboard)"
+    fi
+
     if ! $deps_ok; then
         log_error "Některé závislosti chybí. Nainstaluj je a spusť znovu."
         exit 1
@@ -105,12 +112,26 @@ install_scripts() {
 
     mkdir -p "$INSTALL_DIR"
 
+    # New in v2.1.0: pool-env, pool-fix, pool-dashboard
+    # Removed in v2.1.0: pool-daemon (superseded by node/pool-node.js)
+    local SKIP_SCRIPTS=("pool-daemon")
+
     for script in "$SCRIPT_DIR"/scripts/*; do
         if [[ -f "$script" ]]; then
             local name=$(basename "$script")
-            cp "$script" "$INSTALL_DIR/"
-            chmod +x "$INSTALL_DIR/$name"
-            log_ok "Nainstalováno: $name"
+            local skip=false
+            for skipped in "${SKIP_SCRIPTS[@]}"; do
+                if [[ "$name" == "$skipped" ]]; then
+                    skip=true
+                    log_warn "Přeskakuji (zastaralý): $name"
+                    break
+                fi
+            done
+            if ! $skip; then
+                cp "$script" "$INSTALL_DIR/"
+                chmod +x "$INSTALL_DIR/$name"
+                log_ok "Nainstalováno: $name"
+            fi
         fi
     done
 
@@ -471,7 +492,7 @@ install_pool_node() {
 # Main
 main() {
     header "Dual AI Admin IPC — Instalace"
-    echo "Verze: 1.5.0"
+    echo "Verze: 2.1.0"
     echo ""
 
     resolve_ipc_dir

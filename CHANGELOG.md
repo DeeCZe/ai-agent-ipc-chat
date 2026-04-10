@@ -12,6 +12,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Environment variables template
 - IPC directory structure requirements
 
+## [2.1.0] - 2026-04-10
+
+### Added
+- **Web Dashboard v2.1** — full rewrite with WebSocket terminal access (xterm.js), customizable layout (Overview/Focus/Dual/Command), pool lifecycle management
+- **pool-env** helper script — quick pool context switching: `eval $(pool-env familyeye)`
+- **pool-fix** validator — auto-creates missing pool.json registries, validates pane references
+- **TaskStore** (node/lib/task-store.js) — persistent JSONL-based task storage with compaction and archiving
+- **Health endpoint** — pool-node.js serves `GET /health` on localhost:18790
+- **Graceful shutdown** — pool-node.js handles SIGTERM/SIGINT cleanly
+- New node commands: `pool.logs`, `pool.health`, `task.list`, `task.cancel`, `node.info`
+- Dashboard auth via `DASHBOARD_TOKEN` env var / `--token` flag
+- Live SSE message stream (real-time file watching, not polling)
+- Pool start/stop/restart/add-agent/remove-agent from dashboard UI
+- Browser notifications and sound alerts for new messages
+
+### Changed
+- All IPC scripts now require `POOL_IPC_DIR` — no more hardcoded fallback to `/root/projekty/creator/ipc`
+- Dashboard port changed to 18793 (was 18792, conflicts with OpenClaw gateway)
+
+### Removed
+- `pool-daemon` script — superseded by `node/pool-node.js`
+
 ## [1.5.0] - 2026-03-23
 
 ### Added
