@@ -3,6 +3,7 @@ const { execSync: defaultExecSync } = require('node:child_process');
 class CommandHandler {
   constructor(opts = {}) {
     this.exec = opts.exec || ((cmd, options) => defaultExecSync(cmd, { encoding: 'utf8', timeout: 30000, ...options }));
+    this.taskStore = opts.taskStore || null;
   }
 
   execute(command, args) {
@@ -16,6 +17,11 @@ class CommandHandler {
       'agent.send': () => this._agentSend(args),
       'agent.inbox': () => this._agentInbox(args),
       'agent.task': () => this._agentTask(args),
+      'pool.logs': () => this._poolLogs(args),
+      'pool.health': () => this._poolHealth(args),
+      'task.list': () => this._taskList(args),
+      'task.cancel': () => this._taskCancel(args),
+      'node.info': () => this._nodeInfo(),
     };
 
     const fn = handlers[command];
@@ -94,6 +100,70 @@ class CommandHandler {
     const prefix = levels[args.autonomy || 2] || '[AUTO]';
     const msg = `${prefix} ${args.task}`;
     return this._agentSend({ pool: args.pool, target: args.target, msg });
+  }
+  _poolLogs(args) {
+    const pool = args.pool || args;
+    const limit = args.limit || 50;
+    const logPath = `${pool.ipc_dir}/admin-chat.log`;
+    try {
+      const output = this.exec(`tail -n ${limit} "${logPath}"`, {});
+      return output.trim().split('\n');
+    } catch {
+      return [];
+    }
+  }
+
+  _poolHealth(args) {
+    const pool = args.pool || args;
+    const session = pool.tmux_session || `pool-${pool.name}`;
+    let panes = [];
+    try {
+      const output = this.exec(
+        `tmux list-panes -t "${session}:1" -F '#{pane_index}:#{pane_current_command}:#{pane_pid}'`, {}
+      );
+      panes = output.trim().split('\n').map(line => {
+        const [index, cmd, pid] = line.split(':');
+        return { index, command: cmd, pid: parseInt(pid) };
+      });
+    } catch {}
+
+    let diskUsage = 'unknown';
+    try {
+      diskUsage = this.exec(`du -sh "${pool.ipc_dir}" 2>/dev/null | cut -f1`, {}).trim();
+    } catch {}
+
+    return { pool: pool.name, session, panes, disk_usage: diskUsage, uptime: process.uptime() };
+  }
+
+  _taskList(args) {
+    if (!this.taskStore) return [];
+    const filter = {};
+    if (args.status) filter.status = args.status;
+    if (args.pool) filter.pool = args.pool.name || args.pool;
+    return this.taskStore.list(filter);
+  }
+
+  _taskCancel(args) {
+    if (!this.taskStore) return { cancelled: false };
+    const result = this.taskStore.cancel(args.task_id);
+    return result ? { cancelled: true, task: result } : { cancelled: false };
+  }
+
+  _nodeInfo() {
+    const os = require('node:os');
+    return {
+      hostname: os.hostname(),
+      platform: os.platform(),
+      arch: os.arch(),
+      uptime: process.uptime(),
+      node_version: process.version,
+      pools: (() => {
+        try {
+          const output = this.exec('tmux list-sessions -F "#{session_name}" 2>/dev/null', {});
+          return output.trim().split('\n').filter(s => s.startsWith('pool-')).length;
+        } catch { return 0; }
+      })()
+    };
   }
 }
 
