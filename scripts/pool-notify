@@ -3,8 +3,13 @@
 set -uo pipefail
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 
-LOG="${POOL_IPC_LOG:-/root/projekty/creator/ipc/admin-chat.log}"
-IPC_DIR="${POOL_IPC_DIR:-$(dirname "$LOG")}"
+IPC_DIR="${POOL_IPC_DIR:-}"
+if [[ -z "$IPC_DIR" ]]; then
+    echo "ERROR: POOL_IPC_DIR not set." >&2
+    echo "Use: eval \$(pool-env POOL_NAME)  or  export POOL_IPC_DIR=/path/to/project/ipc" >&2
+    exit 1
+fi
+LOG="${POOL_IPC_LOG:-$IPC_DIR/admin-chat.log}"
 
 FILTER_ID="" SHOW_ALL=false QUIET=false LAST_N=0 OFFSET=0
 SHOULD_EXIT=false INOTIFY_PID=""

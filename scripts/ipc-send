@@ -6,9 +6,15 @@ set -euo pipefail
 #        ipc-send CX CC "response" "APPROVED. All good."
 #        ipc-send HUMAN ALL "task" "Do this thing"
 
-IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
+IPC_DIR="${POOL_IPC_DIR:-}"
+if [[ -z "$IPC_DIR" ]]; then
+    echo "ERROR: POOL_IPC_DIR not set." >&2
+    echo "Use: eval \$(pool-env POOL_NAME)  or  export POOL_IPC_DIR=/path/to/project/ipc" >&2
+    exit 1
+fi
 LOCK="${POOL_IPC_LOCK:-$IPC_DIR/.lock}"
 LOG="$IPC_DIR/admin-chat.log"
+POOL="${POOL_NAME:-}"
 
 FROM="${1:-}"
 TO="${2:-}"
@@ -40,8 +46,14 @@ MSG_ID="ipc-${EPOCH}-${RAND_HEX}"
 # Escape body for JSON
 BODY_ESC=$(printf '%s' "$BODY" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\t/\\t/g' | tr '\n\r' '  ')
 
-JSON=$(printf '{"id":"%s","ts":"%s","from":"%s","to":"%s","type":"%s","body":"%s","status":"unread"}' \
-    "$MSG_ID" "$TS" "$FROM" "$TO" "$TYPE" "$BODY_ESC")
+# Build JSON with optional pool field
+if [[ -n "$POOL" ]]; then
+    JSON=$(printf '{"id":"%s","ts":"%s","from":"%s","to":"%s","type":"%s","pool":"%s","body":"%s","status":"unread"}' \
+        "$MSG_ID" "$TS" "$FROM" "$TO" "$TYPE" "$POOL" "$BODY_ESC")
+else
+    JSON=$(printf '{"id":"%s","ts":"%s","from":"%s","to":"%s","type":"%s","body":"%s","status":"unread"}' \
+        "$MSG_ID" "$TS" "$FROM" "$TO" "$TYPE" "$BODY_ESC")
+fi
 
 deliver_to() {
     local recipient="$1"
@@ -61,8 +73,12 @@ else
     deliver_to "$TO"
 fi
 
-# Log to admin chat
-CHAT_LINE="$TS | $FROM → $TO | [$TYPE] $MSG_ID | $BODY_ESC"
+# Log to admin chat (include pool if set)
+if [[ -n "$POOL" ]]; then
+    CHAT_LINE="$TS | $FROM → $TO | [$TYPE] $MSG_ID | pool:$POOL | $BODY_ESC"
+else
+    CHAT_LINE="$TS | $FROM → $TO | [$TYPE] $MSG_ID | $BODY_ESC"
+fi
 (
     flock -w 5 200 2>/dev/null || true
     printf '%s\n' "$CHAT_LINE" >> "$LOG"

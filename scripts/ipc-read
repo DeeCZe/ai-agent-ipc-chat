@@ -6,7 +6,12 @@ set -euo pipefail
 #        ipc-read CC --peek   — read without ACKing
 #        ipc-read CC --count  — just count unread messages
 
-IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
+IPC_DIR="${POOL_IPC_DIR:-}"
+if [[ -z "$IPC_DIR" ]]; then
+    echo "ERROR: POOL_IPC_DIR not set." >&2
+    echo "Use: eval \$(pool-env POOL_NAME)  or  export POOL_IPC_DIR=/path/to/project/ipc" >&2
+    exit 1
+fi
 LOCK="${POOL_IPC_LOCK:-$IPC_DIR/.lock}"
 
 WHO="${1:-}"
@@ -52,8 +57,13 @@ while IFS= read -r line; do
     body=$(echo "$line" | grep -oP '"body":"[^"]*"' | cut -d'"' -f4)
     ts=$(echo "$line" | grep -oP '"ts":"[^"]*"' | cut -d'"' -f4 | head -c 19)
     msg_id=$(echo "$line" | grep -oP '"id":"[^"]*"' | cut -d'"' -f4)
+    pool=$(echo "$line" | grep -oP '"pool":"[^"]*"' | cut -d'"' -f4 2>/dev/null || echo "")
 
-    printf "[%s] %s (%s): %s\n" "$ts" "$from" "$type" "$body"
+    if [[ -n "$pool" ]]; then
+        printf "[%s] [%s] %s (%s): %s\n" "$ts" "$pool" "$from" "$type" "$body"
+    else
+        printf "[%s] %s (%s): %s\n" "$ts" "$from" "$type" "$body"
+    fi
 
     # Send ACK if reading (not peeking)
     if [[ "$MODE" != "--peek" ]]; then

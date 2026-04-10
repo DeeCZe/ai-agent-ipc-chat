@@ -4,10 +4,17 @@ set -euo pipefail
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 
 # ===== CONFIGURATION =====
-LOG="${POOL_IPC_LOG:-/root/projekty/creator/ipc/admin-chat.log}"
-LOCK="${POOL_IPC_LOCK:-/root/projekty/creator/ipc/.lock}"
+IPC_DIR="${POOL_IPC_DIR:-}"
+if [[ -z "$IPC_DIR" ]]; then
+    echo "ERROR: POOL_IPC_DIR not set." >&2
+    echo "Use: eval \$(pool-env POOL_NAME)  or  export POOL_IPC_DIR=/path/to/project/ipc" >&2
+    exit 1
+fi
+LOG="${POOL_IPC_LOG:-$IPC_DIR/admin-chat.log}"
+LOCK="${POOL_IPC_LOCK:-$IPC_DIR/.lock}"
 FLOCK_WAIT="${POOL_IPC_FLOCK_WAIT:-5}"
 MAX_BODY_BYTES="${POOL_IPC_MAX_BODY_BYTES:-4096}"
+POOL="${POOL_NAME:-}"
 # ==========================
 
 usage() {
@@ -69,7 +76,11 @@ MSG_ID="msg-$(date +%s)-${RAND_HEX}"
 
 TS=$(TZ='Europe/Prague' date '+%Y-%m-%d %H:%M:%S')
 
-LINE="${TS} | ${FROM} → ${TO} | [${PRIORITY}] ${MSG_ID} | ${BODY}"
+if [[ -n "$POOL" ]]; then
+    LINE="${TS} | ${FROM} → ${TO} | [${PRIORITY}] ${MSG_ID} | pool:${POOL} | ${BODY}"
+else
+    LINE="${TS} | ${FROM} → ${TO} | [${PRIORITY}] ${MSG_ID} | ${BODY}"
+fi
 LOCK_DIR="$(dirname "$LOCK")"
 LOG_DIR="$(dirname "$LOG")"
 [[ -d "$LOCK_DIR" ]] || { echo "Error: Lock dir not found: $LOCK_DIR" >&2; exit 1; }

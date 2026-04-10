@@ -4,8 +4,22 @@ set -euo pipefail
 # pool-watcher — Auto-detect and manage CC-CX communication in pool
 # Runs as background daemon, monitors pool state, auto-initiates handshake
 
-SESSION="pool"
-IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
+POOL="${POOL_NAME:-}"
+if [[ -n "$POOL" ]]; then
+    SESSION="pool-${POOL}"
+else
+    SESSION=$(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep '^pool' | head -1)
+    if [[ -z "$SESSION" ]]; then
+        echo "ERROR: No pool session found. Set POOL_NAME or start a pool." >&2
+        exit 1
+    fi
+fi
+IPC_DIR="${POOL_IPC_DIR:-}"
+if [[ -z "$IPC_DIR" ]]; then
+    echo "ERROR: POOL_IPC_DIR not set." >&2
+    echo "Use: eval \$(pool-env POOL_NAME)  or  export POOL_IPC_DIR=/path/to/project/ipc" >&2
+    exit 1
+fi
 PIDFILE="$IPC_DIR/.pool-watcher.pid"
 LOGFILE="$IPC_DIR/pool-watcher.log"
 POLL_INTERVAL=10
