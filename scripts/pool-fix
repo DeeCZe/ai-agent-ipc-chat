@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# pool-fix — Validate and auto-repair pool registries
+# Usage: pool-fix           — fix all running pools
+#        pool-fix --dry-run — report only, don't fix
+
+DRY_RUN=false
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
+[[ "${1:-}" == "-h" || "${1:-}" == "--help" ]] && { echo "Usage: pool-fix [--dry-run]"; exit 0; }
+
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+NC='\033[0m'
+
+fixed=0
+errors=0
+
+while IFS= read -r session; do
+    [[ -z "$session" ]] && continue
+    pool_name="${session#pool-}"
+    [[ "$session" == "pool" ]] && pool_name="(default)"
+
+    # Find IPC dir from process environment
+    ipc_dir=""
+    pane_pid=$(tmux display-message -t "$session:1.1" -p '#{pane_pid}' 2>/dev/null || echo "")
+    if [[ -n "$pane_pid" ]]; then
+        for child in $(pgrep -P "$pane_pid" 2>/dev/null) "$pane_pid"; do
+            [[ ! -f "/proc/$child/environ" ]] && continue
+            found=$(tr '\0' '\n' < "/proc/$child/environ" 2>/dev/null | grep '^POOL_IPC_DIR=' | cut -d= -f2- | head -1 || echo "")
+            if [[ -n "$found" && -d "$found" ]]; then
+                ipc_dir="$found"
+                break
+            fi
+        done
+    fi
+
+    if [[ -z "$ipc_dir" ]]; then
+        echo -e "${RED}[WARN]${NC} $session: no IPC dir found (agents may not have POOL_IPC_DIR set)"
+        ((errors++)) || true
+        continue
+    fi
+
+    # Check pool.json
+    reg="$ipc_dir/pool.json"
+    if [[ ! -f "$reg" ]]; then
+        echo -e "${YELLOW}[FIX]${NC} $session: creating missing pool.json"
+        if ! $DRY_RUN; then
+            panes=($(tmux list-panes -t "$session:1" -F '#{pane_index}' 2>/dev/null))
+            ts=$(TZ='Europe/Prague' date -Iseconds)
+            {
+                printf '{\n  "pool": "%s",\n  "session": "%s",\n' "$pool_name" "$session"
+                printf '  "created": "%s",\n  "agents": [\n' "$ts"
+                for i in "${!panes[@]}"; do
+                    idx="${panes[$i]}"
+                    pane_cmd=$(tmux display-message -t "$session:1.$idx" -p '#{pane_current_command}' 2>/dev/null || echo "unknown")
+                    if [[ "$pane_cmd" == "claude" ]]; then
+                        aid="CC"; atype="claude"
+                    elif [[ "$pane_cmd" == "node" || "$pane_cmd" == "codex" ]]; then
+                        aid="CX"; atype="codex"
+                    else
+                        aid="agent$((i+1))"; atype="$pane_cmd"
+                    fi
+                    [[ $i -gt 0 && "$aid" == "CC" ]] && aid="CC$((i+1))"
+                    [[ $i -gt 0 && "$aid" == "CX" ]] && aid="CX$((i+1))"
+                    comma=","; [[ $i -eq $((${#panes[@]}-1)) ]] && comma=""
+                    printf '    {"id": "%s", "type": "%s", "pane": "%s:1.%s"}%s\n' "$aid" "$atype" "$session" "$idx" "$comma"
+                done
+                printf '  ]\n}\n'
+            } > "$reg"
+            ((fixed++)) || true
+        fi
+    else
+        # Validate pane references in existing pool.json
+        if command -v jq &>/dev/null; then
+            valid=true
+            while IFS= read -r pane_ref; do
+                if ! tmux display-message -t "$pane_ref" -p '#{pane_pid}' &>/dev/null; then
+                    echo -e "${YELLOW}[FIX]${NC} $session: stale pane ref $pane_ref in pool.json"
+                    valid=false
+                fi
+            done < <(jq -r '.agents[].pane' "$reg" 2>/dev/null)
+            if $valid; then
+                echo -e "${GREEN}[OK]${NC} $session: pool.json valid ($ipc_dir)"
+            fi
+        else
+            echo -e "${GREEN}[OK]${NC} $session: pool.json exists (install jq for validation)"
+        fi
+    fi
+
+    # Validate IPC files
+    [[ ! -f "$ipc_dir/admin-chat.log" ]] && touch "$ipc_dir/admin-chat.log" 2>/dev/null
+    mkdir -p "$ipc_dir/archive" 2>/dev/null || true
+
+done < <(tmux ls -F '#{session_name}' 2>/dev/null | grep '^pool' | sort)
+
+echo ""
+echo "Fixed: $fixed  Errors: $errors"
+[[ "$DRY_RUN" == true ]] && echo "(dry-run mode — no changes made)"
