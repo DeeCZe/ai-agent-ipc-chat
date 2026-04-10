@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# pool-env — Output environment exports for a named pool
+# Usage: eval $(pool-env familyeye)
+#        eval $(pool-env --dir /root/projekty/myapp)
+
+POOL_NAME=""
+PROJECT_DIR=""
+
+case "${1:-}" in
+    --dir)
+        PROJECT_DIR="${2:-}"
+        POOL_NAME=$(basename "$PROJECT_DIR")
+        ;;
+    -h|--help|"")
+        echo "Usage: eval \$(pool-env <pool-name>)"
+        echo "       eval \$(pool-env --dir /path/to/project)"
+        echo ""
+        echo "Sets: POOL_NAME, POOL_IPC_DIR, POOL_IPC_LOG, POOL_IPC_LOCK, AGENT_A_PANE, AGENT_B_PANE"
+        exit 0
+        ;;
+    *)
+        POOL_NAME="$1"
+        ;;
+esac
+
+# Find project directory
+if [[ -z "$PROJECT_DIR" ]]; then
+    for base in /root/projekty "$HOME/projekty"; do
+        [[ ! -d "$base" ]] && continue
+        # Exact match first
+        if [[ -d "$base/$POOL_NAME/ipc" ]]; then
+            PROJECT_DIR="$base/$POOL_NAME"
+            break
+        fi
+        # Case-insensitive / partial match
+        for dir in "$base"/*; do
+            [[ ! -d "$dir/ipc" ]] && continue
+            dirname=$(basename "$dir")
+            lower_dir="${dirname,,}"
+            lower_pool="${POOL_NAME,,}"
+            if [[ "$lower_dir" == "$lower_pool" || "$lower_dir" == "${lower_pool}-main" || "$lower_dir" == *"$lower_pool"* ]]; then
+                PROJECT_DIR="$dir"
+                break 2
+            fi
+        done
+    done
+fi
+
+if [[ -z "$PROJECT_DIR" || ! -d "$PROJECT_DIR" ]]; then
+    echo "echo 'ERROR: Pool \"$POOL_NAME\" not found. No ipc/ dir in /root/projekty/$POOL_NAME'" >&2
+    exit 1
+fi
+
+IPC_DIR="$PROJECT_DIR/ipc"
+if [[ ! -d "$IPC_DIR" ]]; then
+    echo "echo 'ERROR: IPC dir not found: $IPC_DIR'" >&2
+    exit 1
+fi
+
+# Read pane targets from pool.json if available
+PANE_A="pool-${POOL_NAME}:1.1"
+PANE_B="pool-${POOL_NAME}:1.2"
+REG="$IPC_DIR/pool.json"
+if [[ -f "$REG" ]] && command -v jq &>/dev/null; then
+    a=$(jq -r '.agents[0].pane // empty' "$REG" 2>/dev/null || echo "")
+    b=$(jq -r '.agents[1].pane // empty' "$REG" 2>/dev/null || echo "")
+    [[ -n "$a" ]] && PANE_A="$a"
+    [[ -n "$b" ]] && PANE_B="$b"
+fi
+
+cat <<EOF
+export POOL_NAME="$POOL_NAME"
+export POOL_IPC_DIR="$IPC_DIR"
+export POOL_IPC_LOG="$IPC_DIR/admin-chat.log"
+export POOL_IPC_LOCK="$IPC_DIR/.lock"
+export AGENT_A_PANE="$PANE_A"
+export AGENT_B_PANE="$PANE_B"
+export POOL_ADMIN_ID="${POOL_ADMIN_ID:-CC}"
+EOF
