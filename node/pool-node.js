@@ -1,6 +1,7 @@
 const WebSocket = require('ws');
 const fs = require('node:fs');
 const path = require('node:path');
+const http = require('node:http');
 const { PoolRegistry } = require('./lib/pool-registry');
 const { CommandHandler } = require('./lib/command-handler');
 
@@ -181,6 +182,61 @@ function startDaemon() {
   }
 
   connect();
+
+  // --- Health endpoint (localhost only) ---
+  const healthServer = http.createServer((req, res) => {
+    if (req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        node: config.name,
+        connected: ws && ws.readyState === WebSocket.OPEN,
+        pools: registry.toJSON(),
+        uptime: process.uptime(),
+        version: require('./package.json').version || '2.1.0'
+      }));
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  healthServer.listen(config.health_port || 18790, '127.0.0.1', () => {
+    console.log(`[pool-node] Health endpoint on http://127.0.0.1:${config.health_port || 18790}/health`);
+  });
+
+  // --- Graceful shutdown ---
+  let shuttingDown = false;
+
+  async function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[pool-node] ${signal} received, shutting down...`);
+
+    // Notify gateway
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: 'deregister', node: config.name }));
+      } catch {}
+    }
+
+    // Close connections (with timeout)
+    const forceExit = setTimeout(() => {
+      console.log('[pool-node] Drain timeout, forcing exit.');
+      process.exit(0);
+    }, 30000);
+
+    try {
+      if (ws) ws.close();
+      if (typeof healthServer !== 'undefined') healthServer.close();
+      if (typeof logWatcher !== 'undefined' && logWatcher.close) logWatcher.close();
+    } catch {}
+
+    clearTimeout(forceExit);
+    console.log('[pool-node] Shutdown complete.');
+    process.exit(0);
+  }
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 // Export for testing
