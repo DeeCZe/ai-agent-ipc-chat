@@ -403,6 +403,37 @@ body {
   line-height: 1.6;
   background: var(--surface2);
   word-break: break-word;
+  position: relative;
+}
+.msg-actions {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 8px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  vertical-align: middle;
+}
+.msg-item:hover .msg-actions { opacity: 1; }
+.msg-act {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-dim);
+  cursor: pointer;
+  line-height: 1.4;
+}
+.msg-act:hover {
+  background: var(--accent, #1f6feb);
+  color: #fff;
+  border-color: transparent;
+}
+.msg-act-copy { font-size: 12px; padding: 0 6px; }
+.panel-terminal1.term-focused, .panel-terminal2.term-focused, .panel-terminal.term-focused {
+  outline: 2px solid var(--accent, #1f6feb);
+  outline-offset: -2px;
 }
 .msg-item.new-msg {
   animation: msgFlash 0.6s ease;
@@ -880,6 +911,43 @@ body {
   }
 }
 
+/* ============= MESSAGE LANES (F11) ============= */
+.msg-lanes {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface2);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.lane-btn {
+  background: var(--surface);
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 2px 10px;
+  font-size: 11px;
+  font-family: var(--sans);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.lane-btn:hover { color: var(--text); border-color: var(--accent); }
+.lane-btn.active {
+  background: rgba(88,166,255,0.15);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.lane-count {
+  background: rgba(255,255,255,0.08);
+  border-radius: 10px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-family: var(--mono);
+}
+
 /* ============= COMPOSER (F07) ============= */
 .msg-composer {
   display: flex;
@@ -988,6 +1056,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
     <button class="notif-toggle" onclick="loadWorkspace(true)" title="Load saved workspace">WS&nbsp;Load</button>
     <button class="notif-toggle" id="notif-toggle" onclick="toggleNotifications()" title="Browser notifications">N</button>
     <button class="sound-toggle" id="sound-toggle" onclick="toggleSound()" title="Sound on new message">S</button>
+    <button class="notif-toggle" onclick="logout()" title="End session and return to login">Logout</button>
     <span id="last-update">--</span>
   </div>
 </div>
@@ -1040,6 +1109,14 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
         <button class="pin-bottom-btn" id="pause-btn" onclick="togglePauseMessages()" title="Pause live message rendering">&#10074;&#10074;</button>
       </div>
     </div>
+    <div class="msg-lanes" id="msg-lanes">
+      <button class="lane-btn active" data-lane="all" onclick="setLane('all')">All <span class="lane-count" data-count="all">0</span></button>
+      <button class="lane-btn" data-lane="error" onclick="setLane('error')">Errors <span class="lane-count" data-count="error">0</span></button>
+      <button class="lane-btn" data-lane="blocked" onclick="setLane('blocked')">Blocked <span class="lane-count" data-count="blocked">0</span></button>
+      <button class="lane-btn" data-lane="done" onclick="setLane('done')">Done <span class="lane-count" data-count="done">0</span></button>
+      <button class="lane-btn" data-lane="question" onclick="setLane('question')">Questions <span class="lane-count" data-count="question">0</span></button>
+      <button class="lane-btn" data-lane="mention" onclick="setLane('mention')">Mentions <span class="lane-count" data-count="mention">0</span></button>
+    </div>
     <div class="panel-body" id="msg-scroll">
       <div id="msg-container" class="msg-list">
         <div class="empty-state">Select a pool to view messages</div>
@@ -1084,6 +1161,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
         <select class="terminal-select" id="term1-select" onchange="connectTerminal(1)" oninput="connectTerminal(1)">
           <option value="">Select agent...</option>
         </select>
+        <button class="ro-toggle" onclick="captureAndShare(1)" title="Capture pane and share to admin chat">SCR</button>
         <button class="ro-toggle" id="term1-ro-toggle" onclick="toggleReadOnly(1)" title="Toggle read-only">RO</button>
       </div>
     </div>
@@ -1104,6 +1182,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
         <select class="terminal-select" id="term-d1-select" onchange="connectTerminal('d1')" oninput="connectTerminal('d1')">
           <option value="">Select agent...</option>
         </select>
+        <button class="ro-toggle" onclick="captureAndShare('d1')" title="Capture pane and share to admin chat">SCR</button>
         <button class="ro-toggle" id="term-d1-ro-toggle" onclick="toggleReadOnly('d1')" title="Toggle read-only">RO</button>
       </div>
     </div>
@@ -1123,6 +1202,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
         <select class="terminal-select" id="term-d2-select" onchange="connectTerminal('d2')" oninput="connectTerminal('d2')">
           <option value="">Select agent...</option>
         </select>
+        <button class="ro-toggle" onclick="captureAndShare('d2')" title="Capture pane and share to admin chat">SCR</button>
         <button class="ro-toggle" id="term-d2-ro-toggle" onclick="toggleReadOnly('d2')" title="Toggle read-only">RO</button>
       </div>
     </div>
@@ -1276,6 +1356,7 @@ let allMessages = [];
 let pinBottom = true;
 let messagesPaused = false;
 let pausedBufferedCount = 0;
+let activeLane = 'all';
 let soundEnabled = false;
 let notifEnabled = false;
 let authToken = (new URLSearchParams(location.search).get('token')) || localStorage.getItem('dashboard_token') || '';
@@ -1313,9 +1394,41 @@ function submitAuthToken() {
   }
 }
 function handle401() {
-  document.getElementById('auth-overlay').classList.add('active');
-  document.getElementById('auth-token-input').focus();
+  // Cookie session expired or never established → bounce to login.
+  try { localStorage.removeItem('dashboard_token'); } catch (e) {}
+  const next = encodeURIComponent(location.pathname + location.search);
+  window.location.replace('/login?next=' + next);
 }
+
+async function logout() {
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      credentials: 'same-origin'
+    });
+  } catch (e) {}
+  try { localStorage.removeItem('dashboard_token'); } catch (e) {}
+  window.location.replace('/login');
+}
+
+// On boot: if we still have a legacy ?token= in URL or localStorage but no
+// cookie session yet, exchange it for a cookie so refreshes work without it.
+(async function upgradeLegacyTokenToCookie() {
+  const hasCookieSession = document.cookie.split(';').some(c => c.trim().startsWith('dash_session='));
+  if (hasCookieSession) return;
+  const tok = authToken;
+  if (!tok) return;
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ token: tok, next: location.pathname || '/' })
+    });
+    if (!res.ok) return;
+  } catch (e) {}
+})();
 
 // ============================================================
 //  API HELPERS
@@ -1860,6 +1973,11 @@ function renderMessages() {
     searchEl.classList.remove('invalid-regex');
   }
 
+  updateLaneCounts(msgs);
+  if (activeLane && activeLane !== 'all') {
+    msgs = msgs.filter(m => classifyMessage(m).includes(activeLane));
+  }
+
   if (msgs.length === 0) {
     container.innerHTML = selectedPool
       ? '<div class="empty-state">No messages yet</div>'
@@ -1873,12 +1991,21 @@ function renderMessages() {
   container.innerHTML = display.map(m => {
     const timeStr = m.time ? formatTime(m.time) : '';
     const fromClass = getFromClass(m.from);
+    const rawText = m.text || m.message || '';
+    const msgPool = m.pool || selectedPool || '';
+    const actions = msgPool ? `
+      <span class="msg-actions">
+        <button class="msg-act" data-pool="${escAttr(msgPool)}" data-agent="CC" data-text="${escAttr(rawText)}" title="Send to CC pane">&rarr;CC</button>
+        <button class="msg-act" data-pool="${escAttr(msgPool)}" data-agent="CX" data-text="${escAttr(rawText)}" title="Send to CX pane">&rarr;CX</button>
+        <button class="msg-act msg-act-copy" data-copy="${escAttr(rawText)}" title="Copy text">&#x2398;</button>
+      </span>` : '';
     return `<div class="msg-item">
       <span class="msg-time">${esc(timeStr)}</span>
       ${m.from ? `<span class="msg-from ${fromClass}">${esc(m.from)}</span>` : ''}
       ${m.to ? `<span class="msg-to"> &rarr; ${esc(m.to)}</span>` : ''}
-      <span class="msg-text"> ${esc(m.text || m.message || '')}</span>
+      <span class="msg-text"> ${esc(rawText)}</span>
       ${m.pool ? `<span class="msg-pool-tag">[${esc(m.pool)}]</span>` : ''}
+      ${actions}
     </div>`;
   }).join('');
 
@@ -1933,6 +2060,38 @@ function formatTime(ts) {
 
 function applyMsgFilter() {
   renderMessages();
+}
+
+function classifyMessage(m) {
+  const text = (m.text || m.message || '').toString();
+  const blob = (text + ' ' + (m.from || '') + ' ' + (m.to || '')).toLowerCase();
+  const tags = [];
+  if (/\b(error|failed|failure|exception|traceback|fatal|panic)\b/.test(blob)) tags.push('error');
+  if (/\bblocked\b/.test(blob)) tags.push('blocked');
+  if (/\bdone\b|\bcomplete[d]?\b|\bok\b\s*[:\-]/.test(blob)) tags.push('done');
+  if (/\?\s*$/.test(text.trim()) || /\b(why|how|when|what|where|who|jak|proc|kdy|co|kde)\b\s.*\?/.test(blob)) tags.push('question');
+  if (/(^|\s)@\w+/.test(text)) tags.push('mention');
+  return tags;
+}
+
+function setLane(lane) {
+  activeLane = lane;
+  document.querySelectorAll('.lane-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.lane === lane);
+  });
+  renderMessages();
+}
+
+function updateLaneCounts(allFilteredMsgs) {
+  const counts = { all: allFilteredMsgs.length, error: 0, blocked: 0, done: 0, question: 0, mention: 0 };
+  allFilteredMsgs.forEach(m => {
+    const tags = classifyMessage(m);
+    tags.forEach(t => { if (counts[t] !== undefined) counts[t]++; });
+  });
+  document.querySelectorAll('.lane-count').forEach(el => {
+    const k = el.dataset.count;
+    el.textContent = counts[k] != null ? counts[k] : 0;
+  });
 }
 
 function getMessageSearchBlob(m) {
@@ -2200,6 +2359,13 @@ function connectTerminal(termId) {
 
   state.session = session;
   state.pane = paneIdx;
+
+  // Sticky pool context: derive pool from session and select it so the
+  // messages panel, composer and detail track the focused terminal.
+  const ownerPool = pools.find(p => p.session === session);
+  if (ownerPool && ownerPool.pool && selectedPool !== ownerPool.pool) {
+    selectPool(ownerPool.pool, ownerPool.session);
+  }
 
   // Clear terminal
   state.term.clear();
@@ -2979,6 +3145,84 @@ setInterval(async () => {
 }, 10000);
 
 // ============================================================
+//  SEND TO PANE / CAPTURE
+// ============================================================
+async function sendToPane(pool, agent, text, opts) {
+  if (!pool || !agent || text == null) return;
+  const enter = !opts || opts.enter !== false;
+  try {
+    const res = await apiPost('/api/pane/send', { pool, agent, text, enter });
+    const data = await res.json().catch(() => ({}));
+    if (data.ok) {
+      toast(`Sent to ${agent} pane`, 'success');
+    } else {
+      toast(`Send failed: ${data.error || 'unknown'}`, 'error');
+    }
+  } catch (e) {
+    toast(`Send error: ${e.message || e}`, 'error');
+  }
+}
+
+async function captureAndShare(termId) {
+  const state = terminals[termId];
+  if (!state || !state.session) {
+    toast('Connect a terminal first', 'error');
+    return;
+  }
+  const ownerPool = pools.find(p => p.session === state.session);
+  if (!ownerPool) { toast('Pool not found for terminal', 'error'); return; }
+  // Resolve agent id from pane index
+  const paneStr = String(state.pane);
+  const agent = (ownerPool.agents || []).find(a => String(a.pane || '') === paneStr);
+  const agentId = agent ? agent.id : (paneStr === '1' ? 'CC' : 'CX');
+  try {
+    const res = await apiPost('/api/pane/capture', { pool: ownerPool.pool, agent: agentId, share: true });
+    const data = await res.json().catch(() => ({}));
+    if (data.ok) toast(`Screen shared from ${agentId}`, 'success');
+    else toast(`Capture failed: ${data.error || 'unknown'}`, 'error');
+  } catch (e) {
+    toast(`Capture error: ${e.message || e}`, 'error');
+  }
+}
+
+function bindMsgActions() {
+  const container = document.getElementById('msg-container');
+  if (!container || container._actionsBound) return;
+  container._actionsBound = true;
+  container.addEventListener('click', (e) => {
+    const btn = e.target.closest('.msg-act');
+    if (!btn) return;
+    e.stopPropagation();
+    const copyText = btn.dataset.copy;
+    if (copyText != null) {
+      navigator.clipboard.writeText(copyText).then(
+        () => toast('Copied', 'success'),
+        () => toast('Copy failed', 'error')
+      );
+      return;
+    }
+    const pool = btn.dataset.pool;
+    const agent = btn.dataset.agent;
+    const text = btn.dataset.text;
+    if (pool && agent && text != null) sendToPane(pool, agent, text);
+  });
+}
+
+function setActiveTerm(termId) {
+  state_lastActiveTerm = termId;
+  document.querySelectorAll('.panel-terminal, .panel-terminal1, .panel-terminal2, #panel-terminal')
+    .forEach(p => p.classList.remove('term-focused'));
+  const panelId = termId === 1 ? 'panel-terminal' :
+                  termId === 'd1' ? 'panel-terminal1' :
+                  termId === 'd2' ? 'panel-terminal2' : null;
+  if (panelId) {
+    const el = document.getElementById(panelId);
+    if (el) el.classList.add('term-focused');
+  }
+}
+let state_lastActiveTerm = null;
+
+// ============================================================
 //  INIT
 // ============================================================
 function init() {
@@ -2997,13 +3241,51 @@ function init() {
   // Connect SSE
   connectSSE();
 
+  // Bind delegated message actions (send-to-pane / copy)
+  bindMsgActions();
+
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeAllModals();
       confirmResolve(false);
     }
+    // "/" focuses message search (when not typing in an input)
+    const inEditable = e.target && (
+      e.target.tagName === 'INPUT' ||
+      e.target.tagName === 'TEXTAREA' ||
+      e.target.isContentEditable
+    );
+    if (e.key === '/' && !inEditable && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const s = document.getElementById('msg-filter-search');
+      if (s) { e.preventDefault(); s.focus(); s.select(); }
+    }
+    // Ctrl+1 / Ctrl+2 → focus terminals (dual mode preferred, else single)
+    if ((e.ctrlKey || e.metaKey) && (e.key === '1' || e.key === '2') && !e.shiftKey) {
+      const map = { '1': ['d1', 1], '2': ['d2', 1] };
+      const candidates = map[e.key] || [];
+      for (const tid of candidates) {
+        const st = terminals[tid];
+        if (st && st.term) {
+          e.preventDefault();
+          st.term.focus();
+          setActiveTerm(tid);
+          return;
+        }
+      }
+    }
   });
+
+  // Composer Ctrl+Enter / Cmd+Enter sends
+  const composer = document.getElementById('composer-input');
+  if (composer) {
+    composer.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        if (typeof composerSend === 'function') composerSend();
+      }
+    });
+  }
 
   // Close autocomplete on outside click
   document.addEventListener('click', (e) => {
