@@ -1410,6 +1410,8 @@ let currentLayout = localStorage.getItem('dashboard_layout') || 'overview';
 let currentDensity = localStorage.getItem('dashboard_density') || 'comfort';
 let sseConnected = false;
 let eventSource = null;
+let lastSseEventAt = 0;
+let sseReconnectCount = 0;
 
 // Terminal state
 const terminals = {};  // key: termId -> { term, fitAddon, ws, readOnly, session, pane }
@@ -1524,6 +1526,7 @@ function connectSSE() {
         }
       }
       sseConnected = true;
+      lastSseEventAt = Date.now();
       document.getElementById('sse-dot').classList.remove('dot-red');
     } catch(err) {
       console.error('SSE pools parse error:', err);
@@ -1533,6 +1536,7 @@ function connectSSE() {
   eventSource.addEventListener('message', (e) => {
     try {
       const msg = JSON.parse(e.data);
+      lastSseEventAt = Date.now();
       // Add to allMessages, keep last 500
       allMessages.push(msg);
       if (allMessages.length > 500) allMessages = allMessages.slice(-500);
@@ -1551,6 +1555,7 @@ function connectSSE() {
   eventSource.addEventListener('unread', (e) => {
     try {
       const data = JSON.parse(e.data);
+      lastSseEventAt = Date.now();
       // Update unread counts on pool cards
       pools.forEach(p => {
         if (data[p.pool]) {
@@ -1568,11 +1573,13 @@ function connectSSE() {
 
   eventSource.onopen = () => {
     sseConnected = true;
+    lastSseEventAt = Date.now();
     document.getElementById('sse-dot').classList.remove('dot-red');
   };
 
   eventSource.onerror = () => {
     sseConnected = false;
+    sseReconnectCount++;
     document.getElementById('sse-dot').classList.add('dot-red');
     eventSource.close();
     eventSource = null;
@@ -2013,6 +2020,34 @@ function refreshLastActivity() {
 }
 
 setInterval(refreshLastActivity, 30000);
+
+function refreshSseQuality() {
+  const el = document.getElementById('sse-quality');
+  if (!el) return;
+  el.classList.remove('q-green', 'q-yellow', 'q-red');
+  if (!sseConnected) {
+    el.textContent = '✗ SSE off · reconnects:' + sseReconnectCount;
+    el.classList.add('q-red');
+    return;
+  }
+  const ageMs = lastSseEventAt ? Date.now() - lastSseEventAt : 0;
+  const ageS = Math.floor(ageMs / 1000);
+  let label;
+  if (ageMs < 8000) {
+    label = '● live · ' + ageS + 's';
+    el.classList.add('q-green');
+  } else if (ageMs < 30000) {
+    label = '● slow · ' + ageS + 's';
+    el.classList.add('q-yellow');
+  } else {
+    label = '● stale · ' + ageS + 's';
+    el.classList.add('q-red');
+  }
+  if (sseReconnectCount > 0) label += ' · rc:' + sseReconnectCount;
+  el.textContent = label;
+}
+
+setInterval(refreshSseQuality, 1000);
 
 // ============================================================
 //  MESSAGES
