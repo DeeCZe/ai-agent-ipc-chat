@@ -29,6 +29,35 @@ SESSION_COOKIE = "dash_session"
 SESSION_MAX_AGE = 30 * 24 * 3600  # 30 days
 PUBLIC_PATHS = {"/login", "/api/auth/login", "/api/auth/logout"}
 
+AUDIT_LOG = os.environ.get(
+    "DASHBOARD_AUDIT_LOG",
+    "/root/projekty/agent/ipc/dashboard-audit.log",
+)
+_AUDIT_LOCK = threading.Lock()
+
+
+def audit_write(action, target_pool="", success=True, error="", extra=None):
+    """Append a JSONL audit record. Best-effort (silent on error)."""
+    try:
+        record = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z",
+            "remote_addr": request.remote_addr or "",
+            "x_forwarded_for": request.headers.get("X-Forwarded-For", ""),
+            "action": action,
+            "target_pool": target_pool,
+            "success": bool(success),
+            "error": str(error) if error else "",
+            "method": request.method,
+            "path": request.path + ("?" + ("token=***" if request.args.get("token") else request.query_string.decode("utf-8", errors="ignore"))),
+            "extra": extra or {},
+        }
+        with _AUDIT_LOCK:
+            os.makedirs(os.path.dirname(AUDIT_LOG), exist_ok=True)
+            with open(AUDIT_LOG, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
 
 def is_loopback_host(host: str) -> bool:
     """Return True if host is loopback (localhost, 127.0.0.0/8, ::1)."""
@@ -546,8 +575,10 @@ def api_send():
     target = data.get("target", "ALL")
     message = data.get("message", "")
     if not pool_name or not message:
+        audit_write("dashboard.send", pool_name, success=False, error="missing pool or message")
         return jsonify({"error": "Missing pool or message"}), 400
     ok = send_message(pool_name, target, message)
+    audit_write("dashboard.send", pool_name, success=ok, extra={"target": target, "len": len(message)})
     return jsonify({"ok": ok})
 
 
@@ -558,8 +589,10 @@ def api_pool_start():
     name = data.get("name", "")
     agents = data.get("agents", "CC:claude,CX:codex")
     if not project_dir or not name:
+        audit_write("dashboard.pool.start", name, success=False, error="missing project_dir or name")
         return jsonify({"error": "Missing project_dir or name"}), 400
     ok = start_pool(project_dir, name, agents)
+    audit_write("dashboard.pool.start", name, success=ok, extra={"project_dir": project_dir, "agents": agents})
     return jsonify({"ok": ok})
 
 
@@ -568,8 +601,10 @@ def api_pool_stop():
     data = request.get_json(silent=True) or {}
     session = data.get("session", "")
     if not session:
+        audit_write("dashboard.pool.stop", "", success=False, error="missing session")
         return jsonify({"error": "Missing session"}), 400
     ok = stop_pool(session)
+    audit_write("dashboard.pool.stop", session.replace("pool-", "", 1), success=ok, extra={"session": session})
     return jsonify({"ok": ok})
 
 
@@ -911,6 +946,42 @@ def api_pool_stuck(name):
     return jsonify({"pool": name, "warnings": warnings})
 
 
+@app.route("/api/audit")
+def api_audit():
+    """Return audit log entries (newest first). Filters: pool, action, limit."""
+    pool_filter = (request.args.get("pool") or "").strip()
+    action_filter = (request.args.get("action") or "").strip()
+    try:
+        limit = max(1, min(int(request.args.get("limit", 200)), 1000))
+    except ValueError:
+        limit = 200
+
+    if not os.path.isfile(AUDIT_LOG):
+        return jsonify({"entries": [], "total": 0})
+
+    entries = []
+    try:
+        with open(AUDIT_LOG, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if pool_filter and entry.get("target_pool") != pool_filter:
+                    continue
+                if action_filter and action_filter not in (entry.get("action") or ""):
+                    continue
+                entries.append(entry)
+    except OSError:
+        return jsonify({"entries": [], "total": 0})
+
+    entries.reverse()
+    return jsonify({"entries": entries[:limit], "total": len(entries)})
+
+
 @app.route("/api/agent/restart", methods=["POST"])
 def api_agent_restart():
     data = request.get_json(silent=True) or {}
@@ -920,6 +991,7 @@ def api_agent_restart():
     if not session or not agent_id:
         return jsonify({"error": "Missing session or agent"}), 400
     ok = restart_agent_in_pane(session, pool_name, agent_id)
+    audit_write("dashboard.agent.restart", pool_name, success=ok, extra={"agent": agent_id, "session": session})
     return jsonify({"ok": ok})
 
 
@@ -929,8 +1001,10 @@ def api_pool_restart():
     session = data.get("session", "")
     pool_name = data.get("pool", session.replace("pool-", ""))
     if not session:
+        audit_write("dashboard.pool.restart", "", success=False, error="missing session")
         return jsonify({"error": "Missing session"}), 400
     ok = restart_pool(session, pool_name)
+    audit_write("dashboard.pool.restart", pool_name, success=ok, extra={"session": session})
     return jsonify({"ok": ok})
 
 
