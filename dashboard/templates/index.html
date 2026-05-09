@@ -880,6 +880,50 @@ body {
   }
 }
 
+/* ============= COMPOSER (F07) ============= */
+.msg-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface2);
+  flex-shrink: 0;
+}
+.msg-composer textarea {
+  flex: 1;
+  min-height: 28px;
+  max-height: 160px;
+  resize: none;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.msg-composer textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.msg-composer textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.msg-composer select {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  height: 28px;
+}
+.msg-composer button { white-space: nowrap; }
+
 /* ============= AGE INDICATORS (F06) ============= */
 .age-fresh { color: var(--green); }
 .age-stale { color: var(--yellow); }
@@ -989,6 +1033,14 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
       <div id="msg-container" class="msg-list">
         <div class="empty-state">Select a pool to view messages</div>
       </div>
+    </div>
+    <div class="msg-composer" id="msg-composer">
+      <select id="composer-target" title="Send target" disabled>
+        <option value="ALL">ALL</option>
+      </select>
+      <textarea id="composer-input" rows="1" placeholder="Select a pool to send messages…" disabled
+        onkeydown="composerKey(event)" oninput="composerAutosize(this)"></textarea>
+      <button id="composer-send" class="btn btn-primary btn-sm" onclick="composerSend()" disabled>Send</button>
     </div>
   </div>
 
@@ -1296,6 +1348,7 @@ function connectSSE() {
           if (ctx) ctx.textContent = '';
           const name = document.getElementById('msg-pool-name');
           if (name) name.textContent = '';
+          updateComposer();
         }
       }
       sseConnected = true;
@@ -1574,6 +1627,7 @@ async function selectPool(poolName, session) {
     renderMessages();
 
     document.getElementById('msg-pool-name').textContent = poolName;
+    updateComposer();
   } catch(err) {
     if (err.message !== 'Unauthorized') {
       console.error('Detail fetch error:', err);
@@ -2246,6 +2300,19 @@ function openSendModal(poolName) {
   document.getElementById('modal-message').focus();
 }
 
+async function sendDashboardMessage(pool, target, message) {
+  if (!pool || !message) return { ok: false, error: 'pool and message required' };
+  try {
+    const res = await apiPost('/api/send', { pool, target: target || 'ALL', message });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) return { ok: true };
+    return { ok: false, error: data.error || ('HTTP ' + res.status) };
+  } catch (err) {
+    if (err.message === 'Unauthorized') return { ok: false, error: 'Unauthorized' };
+    return { ok: false, error: err.message };
+  }
+}
+
 async function doSend() {
   const pool = document.getElementById('modal-pool').value;
   const target = document.getElementById('modal-target').value;
@@ -2256,21 +2323,72 @@ async function doSend() {
   btn.textContent = 'Sending...';
   btn.disabled = true;
 
-  try {
-    const res = await apiPost('/api/send', { pool, target, message });
-    const data = await res.json();
-    if (res.ok && data.ok) {
-      closeAllModals();
-      toast('Message sent', 'success');
-    } else {
-      toast('Failed: ' + (data.error || 'unknown error'), 'error');
-    }
-  } catch(err) {
-    if (err.message !== 'Unauthorized') toast('Send error: ' + err.message, 'error');
-  } finally {
-    btn.textContent = 'Send';
-    btn.disabled = false;
+  const result = await sendDashboardMessage(pool, target, message);
+  if (result.ok) {
+    closeAllModals();
+    toast('Message sent', 'success');
+  } else if (result.error !== 'Unauthorized') {
+    toast('Failed: ' + result.error, 'error');
   }
+  btn.textContent = 'Send';
+  btn.disabled = false;
+}
+
+function composerAutosize(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 160) + 'px';
+}
+
+function composerKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    composerSend();
+  }
+}
+
+async function composerSend() {
+  const input = document.getElementById('composer-input');
+  const targetSel = document.getElementById('composer-target');
+  const sendBtn = document.getElementById('composer-send');
+  if (!selectedPool) { toast('Select a pool first', 'error'); return; }
+  const message = input.value.trim();
+  if (!message) return;
+  sendBtn.disabled = true;
+  sendBtn.textContent = '…';
+  const result = await sendDashboardMessage(selectedPool, targetSel.value || 'ALL', message);
+  sendBtn.textContent = 'Send';
+  sendBtn.disabled = !selectedPool;
+  if (result.ok) {
+    input.value = '';
+    composerAutosize(input);
+    toast('Sent', 'success');
+  } else if (result.error !== 'Unauthorized') {
+    toast('Send failed: ' + result.error, 'error');
+  }
+}
+
+function updateComposer() {
+  const input = document.getElementById('composer-input');
+  const sendBtn = document.getElementById('composer-send');
+  const targetSel = document.getElementById('composer-target');
+  if (!input || !sendBtn || !targetSel) return;
+  const enabled = !!selectedPool;
+  input.disabled = !enabled;
+  sendBtn.disabled = !enabled;
+  targetSel.disabled = !enabled;
+  input.placeholder = enabled
+    ? 'Message ' + (selectedPool || '') + ' (Enter to send, Shift+Enter newline)'
+    : 'Select a pool to send messages…';
+  // Populate targets
+  const prev = targetSel.value;
+  let html = '<option value="ALL">ALL (broadcast)</option>';
+  if (poolDetail && Array.isArray(poolDetail.agents)) {
+    poolDetail.agents.forEach(a => {
+      html += `<option value="${esc(a.id)}">${esc(a.id)}</option>`;
+    });
+  }
+  targetSel.innerHTML = html;
+  if ([...targetSel.options].some(o => o.value === prev)) targetSel.value = prev;
 }
 
 // ============================================================
@@ -2640,6 +2758,9 @@ function init() {
 
   // Restore density (F02)
   applyDensity();
+
+  // Init composer (F07)
+  updateComposer();
 
   // Connect SSE
   connectSSE();
