@@ -2000,6 +2000,7 @@ function renderDetail() {
                   ? `<span class="unread-badge clickable" role="button" tabindex="0" title="Show unread for ${esc(a.id)}" onclick="event.stopPropagation(); jumpToUnread('${escAttr(p.pool)}','${escAttr(a.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();jumpToUnread('${escAttr(p.pool)}','${escAttr(a.id)}');}">${a.unread}</span>`
                   : '<span>0 unread</span>'}
                 <span style="font-family:var(--mono); font-size:10px">pane ${esc(String(a.pane || '?'))}</span>
+                <button class="card-action-btn" title="Restart this agent's pane" onclick="event.stopPropagation(); doRestartAgent('${escAttr(p.session)}','${escAttr(p.pool)}','${escAttr(a.id)}')">Restart</button>
               </div>
             </div>
           `).join('')}
@@ -2240,6 +2241,22 @@ function updateLaneCounts(allFilteredMsgs) {
     const k = el.dataset.count;
     el.textContent = counts[k] != null ? counts[k] : 0;
   });
+}
+
+async function doRestartAgent(session, pool, agent) {
+  const ok = await confirmDialog('Restart agent ' + agent + ' in pool ' + pool + '?\n\nThis sends Ctrl+C twice and exit, then relaunches its CLI.');
+  if (!ok) return;
+  try {
+    const res = await apiPost('/api/agent/restart', { session, pool, agent });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      toast('Agent ' + agent + ' restarting', 'success');
+    } else {
+      toast('Restart failed: ' + (data.error || 'unknown'), 'error');
+    }
+  } catch (e) {
+    if (e.message !== 'Unauthorized') toast('Restart error: ' + e.message, 'error');
+  }
 }
 
 async function sendCtrlCToSelectedPool() {

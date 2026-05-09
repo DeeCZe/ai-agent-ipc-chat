@@ -299,6 +299,54 @@ def restart_pool(session, pool_name):
     return start_pool(project_dir, pool_name, agents_spec)
 
 
+def restart_agent_in_pane(session, pool_name, agent_id):
+    ipc_dir = find_pool_ipc_dir(pool_name) if pool_name else ""
+    if not ipc_dir:
+        return False
+    reg_path = resolve_registry_path(ipc_dir, pool_name)
+    if not reg_path or not os.path.isfile(reg_path):
+        return False
+    try:
+        with open(reg_path) as f:
+            reg = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return False
+    agent = next((a for a in reg.get("agents", []) if a.get("id") == agent_id), None)
+    if not agent:
+        return False
+    pane = agent.get("pane", "")
+    agent_type = agent.get("type", "claude")
+    if not pane:
+        return False
+    if agent_type == "claude":
+        launch = "claude --dangerously-skip-permissions"
+    elif agent_type == "codex":
+        launch = "codex --yolo"
+    elif agent_type == "gemini":
+        launch = "gemini"
+    else:
+        launch = agent_type
+    env_cmd = (
+        f"export POOL_NAME={pool_name} && "
+        f"export POOL_AGENT_ID={agent_id} && "
+        f"export POOL_IPC_DIR={ipc_dir}"
+    )
+    try:
+        subprocess.run(["tmux", "send-keys", "-t", pane, "C-c"], timeout=3, capture_output=True)
+        time.sleep(0.3)
+        subprocess.run(["tmux", "send-keys", "-t", pane, "C-c"], timeout=3, capture_output=True)
+        time.sleep(0.3)
+        subprocess.run(["tmux", "send-keys", "-t", pane, "exit", "Enter"], timeout=3, capture_output=True)
+        time.sleep(1.0)
+        subprocess.run(
+            ["tmux", "send-keys", "-t", pane, f"{env_cmd} && {launch}", "Enter"],
+            timeout=5, capture_output=True,
+        )
+        return True
+    except Exception:
+        return False
+
+
 def add_agent_to_pool(session, agent_id, agent_type):
     try:
         subprocess.run(["tmux", "split-window", "-h", "-t", f"{session}:1"], timeout=5, capture_output=True)
@@ -454,6 +502,18 @@ def api_pool_stop():
     if not session:
         return jsonify({"error": "Missing session"}), 400
     ok = stop_pool(session)
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/agent/restart", methods=["POST"])
+def api_agent_restart():
+    data = request.get_json(silent=True) or {}
+    session = data.get("session", "")
+    pool_name = data.get("pool", "") or session.replace("pool-", "", 1)
+    agent_id = data.get("agent", "")
+    if not session or not agent_id:
+        return jsonify({"error": "Missing session or agent"}), 400
+    ok = restart_agent_in_pane(session, pool_name, agent_id)
     return jsonify({"ok": ok})
 
 
