@@ -852,6 +852,27 @@ body {
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   }
 }
+
+/* ============= DENSITY MODES (F02) ============= */
+body[data-density="compact"] .panel-body { padding: 6px 8px; }
+body[data-density="compact"] .msg-list { gap: 1px; }
+body[data-density="compact"] .msg-item { padding: 2px 8px; font-size: 11px; line-height: 1.35; }
+body[data-density="compact"] .pool-card { padding: 8px 10px; }
+body[data-density="compact"] .card-top { margin-bottom: 4px; }
+body[data-density="compact"] .card-agents { margin-bottom: 4px; }
+body[data-density="compact"] .cards-grid { gap: 6px; }
+body[data-density="compact"] .detail-row { padding: 3px 0; }
+body[data-density="compact"] .detail-agent { padding: 4px 6px; }
+
+body[data-density="airy"] .panel-body { padding: 16px 18px; }
+body[data-density="airy"] .msg-list { gap: 6px; }
+body[data-density="airy"] .msg-item { padding: 8px 14px; font-size: 13px; line-height: 1.7; }
+body[data-density="airy"] .pool-card { padding: 16px 18px; }
+body[data-density="airy"] .card-top { margin-bottom: 12px; }
+body[data-density="airy"] .card-agents { margin-bottom: 12px; }
+body[data-density="airy"] .cards-grid { gap: 14px; }
+body[data-density="airy"] .detail-row { padding: 8px 0; }
+body[data-density="airy"] .detail-agent { padding: 10px 12px; }
 </style>
 </head>
 <body>
@@ -869,6 +890,12 @@ body {
       <option value="focus">Focus</option>
       <option value="dual">Dual Terminal</option>
       <option value="command">Command</option>
+    </select>
+    <label style="font-size:12px; color:var(--text-dim); margin:0 4px 0 8px;">Density:</label>
+    <select class="layout-select" id="density-select" onchange="setDensity(this.value)" title="Compact / comfort / airy spacing">
+      <option value="compact">Compact</option>
+      <option value="comfort">Comfort</option>
+      <option value="airy">Airy</option>
     </select>
   </div>
   <div class="header-right">
@@ -1154,6 +1181,7 @@ if (authToken && (new URLSearchParams(location.search).get('token'))) {
   history.replaceState(null, '', location.pathname);
 }
 let currentLayout = localStorage.getItem('dashboard_layout') || 'overview';
+let currentDensity = localStorage.getItem('dashboard_density') || 'comfort';
 let sseConnected = false;
 let eventSource = null;
 
@@ -1293,6 +1321,19 @@ function setLayout(layout) {
   localStorage.setItem('dashboard_layout', layout);
   document.getElementById('layout-select').value = layout;
   applyLayout();
+}
+
+function setDensity(density) {
+  if (!['compact','comfort','airy'].includes(density)) density = 'comfort';
+  currentDensity = density;
+  localStorage.setItem('dashboard_density', density);
+  applyDensity();
+}
+
+function applyDensity() {
+  document.body.dataset.density = currentDensity;
+  const sel = document.getElementById('density-select');
+  if (sel) sel.value = currentDensity;
 }
 
 function applyLayout() {
@@ -2423,6 +2464,9 @@ function init() {
     document.getElementById('layout-select').value = currentLayout;
   }
   applyLayout();
+
+  // Restore density (F02)
+  applyDensity();
 
   // Connect SSE
   connectSSE();
