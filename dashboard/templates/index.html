@@ -1147,6 +1147,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
         </div>
         <button class="pin-bottom-btn active" id="pin-bottom-btn" onclick="togglePinBottom()" title="Auto-scroll">&#8595;</button>
         <button class="pin-bottom-btn" id="pause-btn" onclick="togglePauseMessages()" title="Pause live message rendering">&#10074;&#10074;</button>
+        <button class="pin-bottom-btn" id="copy-bundle-btn" onclick="copyContextBundle()" title="Copy last visible messages as markdown">⧉</button>
       </div>
     </div>
     <div class="msg-lanes" id="msg-lanes">
@@ -2162,6 +2163,56 @@ function updateLaneCounts(allFilteredMsgs) {
     const k = el.dataset.count;
     el.textContent = counts[k] != null ? counts[k] : 0;
   });
+}
+
+function getCurrentlyVisibleMessages(limit) {
+  let msgs = (allMessages || []).slice();
+  const filterPool = document.getElementById('msg-filter-pool')?.value || '';
+  const filterAgent = document.getElementById('msg-filter-agent')?.value || '';
+  if (selectedPool && !filterPool) {
+    msgs = msgs.filter(m => !m.pool || m.pool === selectedPool);
+  }
+  if (filterPool) msgs = msgs.filter(m => m.pool === filterPool);
+  if (filterAgent) msgs = msgs.filter(m => m.from === filterAgent || m.to === filterAgent);
+  const sr = (document.getElementById('msg-filter-search')?.value || '').trim();
+  if (sr) {
+    const matcher = buildSearchMatcher(sr, null);
+    if (matcher) msgs = msgs.filter(m => matcher(getMessageSearchBlob(m)));
+  }
+  if (activeLane && activeLane !== 'all') {
+    msgs = msgs.filter(m => classifyMessage(m).includes(activeLane));
+  }
+  if (typeof limit === 'number' && limit > 0) msgs = msgs.slice(-limit);
+  return msgs;
+}
+
+async function copyContextBundle() {
+  const msgs = getCurrentlyVisibleMessages(50);
+  if (msgs.length === 0) { toast('No messages to copy', 'error'); return; }
+  const header = '# Messages bundle — ' + (selectedPool || 'all pools') + ' (' + msgs.length + ' items)';
+  const lines = msgs.map(m => {
+    const t = m.time ? formatTime(m.time) : '';
+    const tag = m.pool ? '[' + m.pool + '] ' : '';
+    const route = (m.from || '?') + (m.to ? ' → ' + m.to : '');
+    const text = (m.text || m.message || '').replace(/\n/g, ' ');
+    return '- ' + t + ' ' + tag + '**' + route + '**: ' + text;
+  });
+  const out = header + '\n\n' + lines.join('\n') + '\n';
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(out);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = out;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    toast('Copied ' + msgs.length + ' messages', 'success');
+  } catch (e) {
+    toast('Copy failed: ' + e.message, 'error');
+  }
 }
 
 function getMessageSearchBlob(m) {
