@@ -206,9 +206,13 @@ if [[ "$agent_state" == "not_running" || "$agent_state" == "not_found" ]]; then
     exit 1
 fi
 
+SKIP_NUDGE=false
 if [[ "$agent_state" == idle:* ]]; then
     shell=${agent_state#idle:}
-    echo -e "${YELLOW}[WARN]${NC} Pane $PANE_TARGET bezi '$shell' — agent mozna neni spusten."
+    echo -e "${YELLOW}[WARN]${NC} Pane $PANE_TARGET bezi '$shell' — agent mimo (restart/update?)."
+    echo "       Zprava ulozena do inboxu, tmux nudge preskocen (jinak by se notifikace spustila jako shell prikaz)."
+    echo "       Po navratu agenta spustí: ipc-read $TARGET"
+    SKIP_NUDGE=true
     echo ""
 fi
 
@@ -224,8 +228,10 @@ else
     exit 1
 fi
 
-# Nudge via tmux
-if tmux list-panes -t "$PANE_TARGET" >/dev/null 2>&1; then
+# Nudge via tmux (skip when pane is at bash/zsh/sh — would execute notification as shell command)
+if $SKIP_NUDGE; then
+    echo -e "${YELLOW}[INFO]${NC} Tmux nudge preskocen (pane idle, agent neni spusten)."
+elif tmux list-panes -t "$PANE_TARGET" >/dev/null 2>&1; then
     NOTIF="Mas novou zpravu od ${SENDER}${POOL:+ [pool:$POOL]}. Spust: ipc-read $TARGET"
     tmux send-keys -t "$PANE_TARGET" -l "$NOTIF" 2>/dev/null || true
     sleep 0.3

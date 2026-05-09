@@ -68,12 +68,15 @@ class LogWatcher extends EventEmitter {
         this.emit('log', { pool: poolName, source, entry });
 
         const body = typeof entry === 'object' ? entry.body || '' : entry;
-        if (/\bWORKING\b/i.test(body)) {
-          this.emit('task_signal', { pool: poolName, agent: entry.from || 'unknown', signal: 'WORKING', summary: body });
-        } else if (/\bDONE\b/i.test(body)) {
-          this.emit('task_signal', { pool: poolName, agent: entry.from || 'unknown', signal: 'DONE', summary: body });
-        } else if (/\bBLOCKED\b/i.test(body)) {
-          this.emit('task_signal', { pool: poolName, agent: entry.from || 'unknown', signal: 'BLOCKED', summary: body });
+        // Emit one signal per line; precedence DONE > BLOCKED > WORKING (terminal states win).
+        // Restrict matches to keywords at start of body or after status separators to reduce
+        // false positives in prose (e.g. "the WORKING tree" or "almost done").
+        let signal = null;
+        if (/(?:^|[\s:|>])DONE\b/.test(body)) signal = 'DONE';
+        else if (/(?:^|[\s:|>])BLOCKED\b/.test(body)) signal = 'BLOCKED';
+        else if (/(?:^|[\s:|>])WORKING\b/.test(body)) signal = 'WORKING';
+        if (signal) {
+          this.emit('task_signal', { pool: poolName, agent: entry.from || 'unknown', signal, summary: body });
         }
       }
     });

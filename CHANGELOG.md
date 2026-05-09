@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **pool-watcher**: typo `2>>1` (six occurrences) appended stderr to a literal file named `1` instead of redirecting to stdout. tmux/`ping-b`/`pool-msg` errors were silently dumped to disk. Replaced with `2>&1`.
 - **pool-watch** and **pool-test**: removed remaining hardcoded fallback to `/root/projekty/creator/ipc` (CHANGELOG v2.1.0 said this was done; two scripts were missed). Both now require `POOL_IPC_DIR` and print a clear hint pointing at `pool-env` when it is not set.
 - **node/package.json** version bumped from `1.5.0` to `2.1.0` to match `VERSION` and `CHANGELOG`.
+- **ipc-ping**: when the target pane is sitting at `bash`/`zsh`/`sh` (agent died, restarted, or updating), the tmux nudge is now skipped. Previously the notification text was typed into the live shell and executed as a command (`Mas: command not found`). The JSONL inbox write still happens; the agent picks the message up via `ipc-read` after restart.
+- **node/lib/log-watcher.js**: task-signal precedence. Previous if/else-if cascade preferred WORKING over DONE/BLOCKED, so a body containing both ("WORKING done") emitted only WORKING. Now precedence is DONE > BLOCKED > WORKING (terminal states win), and keyword matches require a leading separator (`^`, whitespace, `:`, `|`, `>`) to reduce prose false positives.
 
 ### Documentation
 - **README.md** rewritten for v2.1.0: corrected version, added web dashboard section, multi-pool setup walkthrough, complete command tables, current architecture diagram with all three layers + dashboard, accurate Gitea clone URL, current project tree (including `dashboard/`).
