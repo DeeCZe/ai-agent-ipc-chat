@@ -952,7 +952,7 @@ body {
         <span id="term1-readonly" class="readonly-badge" style="display:none">READ-ONLY</span>
       </div>
       <div class="panel-header-right terminal-controls">
-        <select class="terminal-select" id="term1-select" onchange="connectTerminal(1)">
+        <select class="terminal-select" id="term1-select" onchange="connectTerminal(1)" oninput="connectTerminal(1)">
           <option value="">Select agent...</option>
         </select>
         <button class="ro-toggle" id="term1-ro-toggle" onclick="toggleReadOnly(1)" title="Toggle read-only">RO</button>
@@ -972,7 +972,7 @@ body {
         <span class="conn-dot conn-disconnected" id="term-d1-status"></span>
       </div>
       <div class="panel-header-right terminal-controls">
-        <select class="terminal-select" id="term-d1-select" onchange="connectTerminal('d1')">
+        <select class="terminal-select" id="term-d1-select" onchange="connectTerminal('d1')" oninput="connectTerminal('d1')">
           <option value="">Select agent...</option>
         </select>
         <button class="ro-toggle" id="term-d1-ro-toggle" onclick="toggleReadOnly('d1')" title="Toggle read-only">RO</button>
@@ -991,7 +991,7 @@ body {
         <span class="conn-dot conn-disconnected" id="term-d2-status"></span>
       </div>
       <div class="panel-header-right terminal-controls">
-        <select class="terminal-select" id="term-d2-select" onchange="connectTerminal('d2')">
+        <select class="terminal-select" id="term-d2-select" onchange="connectTerminal('d2')" oninput="connectTerminal('d2')">
           <option value="">Select agent...</option>
         </select>
         <button class="ro-toggle" id="term-d2-ro-toggle" onclick="toggleReadOnly('d2')" title="Toggle read-only">RO</button>
