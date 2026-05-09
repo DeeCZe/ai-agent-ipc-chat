@@ -987,6 +987,36 @@ body {
   font-family: var(--mono);
 }
 
+/* ============= REPLY QUOTE (F15) ============= */
+.composer-quote {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(88,166,255,0.08);
+  border-top: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+.composer-quote .quote-text {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-quote .quote-clear {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 14px;
+}
+.composer-quote .quote-clear:hover { color: var(--red); }
+.msg-reply-btn { background: none; border: none; cursor: pointer; }
+
 /* ============= COMPOSER (F07) ============= */
 .msg-composer {
   display: flex;
@@ -1163,6 +1193,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
         <div class="empty-state">Select a pool to view messages</div>
       </div>
     </div>
+    <div class="composer-quote" id="composer-quote" style="display:none"></div>
     <div class="msg-composer" id="msg-composer">
       <select id="composer-target" title="Send target" disabled>
         <option value="ALL">ALL</option>
@@ -1398,6 +1429,7 @@ let pinBottom = true;
 let messagesPaused = false;
 let pausedBufferedCount = 0;
 let activeLane = 'all';
+let replyContext = null;
 let soundEnabled = false;
 let notifEnabled = false;
 let authToken = (new URLSearchParams(location.search).get('token')) || localStorage.getItem('dashboard_token') || '';
@@ -2099,11 +2131,13 @@ function renderMessages() {
     const fromClass = getFromClass(m.from);
     const rawText = m.text || m.message || '';
     const msgPool = m.pool || selectedPool || '';
+    const idx = allMessages.indexOf(m);
     const actions = msgPool ? `
       <span class="msg-actions">
         <button class="msg-act" data-pool="${escAttr(msgPool)}" data-agent="CC" data-text="${escAttr(rawText)}" title="Send to CC pane">&rarr;CC</button>
         <button class="msg-act" data-pool="${escAttr(msgPool)}" data-agent="CX" data-text="${escAttr(rawText)}" title="Send to CX pane">&rarr;CX</button>
         <button class="msg-act msg-act-copy" data-copy="${escAttr(rawText)}" title="Copy text">&#x2398;</button>
+        <button class="msg-act" onclick="setReplyContext(${idx})" title="Reply with quote">&#8617;</button>
       </span>` : '';
     return `<div class="msg-item">
       <span class="msg-time">${esc(timeStr)}</span>
@@ -2734,6 +2768,38 @@ async function doSend() {
   btn.disabled = false;
 }
 
+function setReplyContext(idx) {
+  const m = allMessages[idx];
+  if (!m) return;
+  const text = (m.text || m.message || '').replace(/\n/g, ' ');
+  const snippet = text.length > 120 ? text.slice(0, 120) + '…' : text;
+  replyContext = { from: m.from || '?', time: m.time || '', text: snippet };
+  renderReplyQuote();
+  const input = document.getElementById('composer-input');
+  if (input) input.focus();
+}
+
+function clearReplyContext() {
+  replyContext = null;
+  renderReplyQuote();
+}
+
+function renderReplyQuote() {
+  const bar = document.getElementById('composer-quote');
+  if (!bar) return;
+  if (!replyContext) {
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    return;
+  }
+  const t = replyContext.time ? formatTime(replyContext.time) : '';
+  bar.style.display = '';
+  bar.innerHTML = `
+    <span class="quote-text">↩ <strong>${esc(replyContext.from)}</strong> ${esc(t)}: ${esc(replyContext.text)}</span>
+    <button class="quote-clear" onclick="clearReplyContext()" title="Clear reply">&times;</button>
+  `;
+}
+
 function composerAutosize(el) {
   el.style.height = 'auto';
   el.style.height = Math.min(el.scrollHeight, 160) + 'px';
@@ -2839,8 +2905,12 @@ async function composerSend() {
   const targetSel = document.getElementById('composer-target');
   const sendBtn = document.getElementById('composer-send');
   if (!selectedPool) { toast('Select a pool first', 'error'); return; }
-  const message = input.value.trim();
+  let message = input.value.trim();
   if (!message) return;
+  if (replyContext) {
+    const t = replyContext.time ? formatTime(replyContext.time) : '';
+    message = '> ' + replyContext.from + (t ? ' [' + t + ']' : '') + ': ' + replyContext.text + '\n\n' + message;
+  }
   sendBtn.disabled = true;
   sendBtn.textContent = '…';
   const result = await sendDashboardMessage(selectedPool, targetSel.value || 'ALL', message);
@@ -2850,6 +2920,7 @@ async function composerSend() {
     recordRecentMessage(message);
     input.value = '';
     composerAutosize(input);
+    clearReplyContext();
     toast('Sent', 'success');
   } else if (result.error !== 'Unauthorized') {
     toast('Send failed: ' + result.error, 'error');
