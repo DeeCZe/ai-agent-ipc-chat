@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Dashboard UX (pool-dashux sprint)
 - **F01 — Sticky pool context header** (`dashboard/templates/index.html`, commit ce25080). Adds `#msg-context` span next to selected-pool name in messages panel header, showing session, active filters, visible/total message counts, and aggregate unread. Updates on every `renderMessages()`; cleared when pool deselected.
 - **F02 — Density toggle** (`dashboard/templates/index.html`). Header `#density-select` switches body `data-density` between compact / comfort / airy. CSS rules tighten or loosen panel-body padding, pool-card padding, message item padding/font/line-height, and grid gaps. Persisted in `localStorage` (`dashboard_density`); applied on init. Terminal font unchanged.
+- **F03 — Color-coded pools** (`dashboard/templates/index.html`). Deterministic per-pool accent (djb2 hash → 12-color palette) drives `--pool-accent` CSS var on each `.pool-card`. Card gets a 3px left border in the accent color and a small dot prefixing the pool name. Active/unread styles preserved.
 
 ### Security
 - **Dashboard safe defaults**: `dashboard/server.py` now binds `127.0.0.1` by default (was `0.0.0.0`). Refuses to start on a non-loopback host when `DASHBOARD_TOKEN` is empty, exiting with a clear stderr error. Prints a warning when running on loopback without a token.

@@ -243,11 +243,21 @@ body {
 .pool-card {
   background: var(--surface2);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--pool-accent, var(--border));
   border-radius: var(--radius-sm);
   padding: 12px 14px;
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
   position: relative;
+}
+.pool-accent-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pool-accent, var(--text-dim));
+  margin-right: 6px;
+  vertical-align: middle;
 }
 .pool-card:hover {
   border-color: var(--accent);
@@ -1419,6 +1429,22 @@ function showMobileTab(tab) {
 // ============================================================
 //  POOL CARDS
 // ============================================================
+const POOL_PALETTE = [
+  '#58a6ff', '#3fb950', '#d29922', '#bc8cff', '#39d2c0',
+  '#f85149', '#d18616', '#7ee787', '#ff7b72', '#79c0ff',
+  '#a371f7', '#56d364'
+];
+function poolAccent(name) {
+  if (!name) return POOL_PALETTE[0];
+  let h = 5381;
+  for (let i = 0; i < name.length; i++) {
+    h = ((h << 5) + h) + name.charCodeAt(i);
+    h = h & 0xffffffff;
+  }
+  const idx = Math.abs(h) % POOL_PALETTE.length;
+  return POOL_PALETTE[idx];
+}
+
 function renderCards() {
   const container = document.getElementById('cards-container');
   if (pools.length === 0) {
@@ -1435,14 +1461,15 @@ function renderCards() {
 
   const cards = pools.map(p => {
     const isActive = (selectedPool === p.pool || selectedPool === p.session);
+    const accent = poolAccent(p.pool);
     return `
-      <div class="pool-card ${isActive ? 'active' : ''}" onclick="selectPool('${esc(p.pool)}', '${esc(p.session)}')">
+      <div class="pool-card ${isActive ? 'active' : ''}" style="--pool-accent:${accent}" onclick="selectPool('${esc(p.pool)}', '${esc(p.session)}')">
         <div class="card-hover-actions">
           <button class="card-action-btn" onclick="event.stopPropagation(); doRestartPool('${esc(p.session)}', '${esc(p.pool)}')">Restart</button>
           <button class="card-action-btn danger" onclick="event.stopPropagation(); doStopPool('${esc(p.session)}', '${esc(p.pool)}')">Stop</button>
         </div>
         <div class="card-top">
-          <span class="card-name">${esc(p.pool)}</span>
+          <span class="card-name"><span class="pool-accent-dot"></span>${esc(p.pool)}</span>
           <span class="card-session">${esc(p.session)}</span>
         </div>
         <div class="card-agents">
