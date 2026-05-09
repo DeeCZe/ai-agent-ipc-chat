@@ -880,6 +880,11 @@ body {
   }
 }
 
+/* ============= AGE INDICATORS (F06) ============= */
+.age-fresh { color: var(--green); }
+.age-stale { color: var(--yellow); }
+.age-cold  { color: var(--red); }
+
 /* ============= DENSITY MODES (F02) ============= */
 body[data-density="compact"] .panel-body { padding: 6px 8px; }
 body[data-density="compact"] .msg-list { gap: 1px; }
@@ -1614,6 +1619,10 @@ function renderDetail() {
         <span class="detail-label">Created</span>
         <span class="detail-value">${esc(reg.created)}</span>
       </div>` : ''}
+      <div class="detail-row">
+        <span class="detail-label">Last activity</span>
+        <span class="detail-value" id="detail-last-activity" data-ts="${escAttr(p.last_activity || '')}">${esc(p.last_activity || '-')}</span>
+      </div>
 
       <div style="margin-top:6px">
         <div class="detail-label" style="margin-bottom:6px">Agents</div>
@@ -1636,14 +1645,59 @@ function renderDetail() {
         </div>
       </div>
 
-      <div class="controls-grid" style="margin-top:10px">
+      <div class="controls-grid" style="margin-top:10px" id="detail-controls">
         <button class="btn btn-primary btn-sm" onclick="openSendModal('${escAttr(p.pool)}')">Send Message</button>
         <button class="btn btn-sm" onclick="copyAttach('${escAttr(p.session)}')">Copy Attach Cmd</button>
         <button class="btn btn-success btn-sm" onclick="doRestartPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Restart</button>
         <button class="btn btn-danger btn-sm" onclick="doStopPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Stop Pool</button>
       </div>
     </div>`;
+  refreshLastActivity();
 }
+
+function parseActivityTs(raw) {
+  if (!raw || raw === '-') return null;
+  const tryDate = new Date(raw);
+  if (!isNaN(tryDate.getTime())) return tryDate.getTime();
+  // HH:MM:SS today fallback
+  const m = raw.match(/^(\d{2}):(\d{2}):(\d{2})$/);
+  if (m) {
+    const d = new Date();
+    d.setHours(parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10), 0);
+    return d.getTime();
+  }
+  return null;
+}
+
+function formatAge(ms) {
+  if (ms < 0) ms = 0;
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return s + 's ago';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + 'm ago';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + 'h ' + (m % 60) + 'm ago';
+  const d = Math.floor(h / 24);
+  return d + 'd ago';
+}
+
+function refreshLastActivity() {
+  const el = document.getElementById('detail-last-activity');
+  if (!el) return;
+  const ts = parseActivityTs(el.dataset.ts || '');
+  if (ts === null) {
+    el.classList.remove('age-fresh', 'age-stale', 'age-cold');
+    return;
+  }
+  const ageMs = Date.now() - ts;
+  el.textContent = formatAge(ageMs) + ' (' + (el.dataset.ts || '') + ')';
+  el.classList.remove('age-fresh', 'age-stale', 'age-cold');
+  if (ageMs < 5 * 60 * 1000) el.classList.add('age-fresh');
+  else if (ageMs < 30 * 60 * 1000) el.classList.add('age-stale');
+  else el.classList.add('age-cold');
+}
+
+setInterval(refreshLastActivity, 30000);
 
 // ============================================================
 //  MESSAGES
