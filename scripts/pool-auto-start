@@ -27,10 +27,10 @@ while [[ $# -gt 0 ]]; do
         -h|--help)
             echo "Usage: pool-auto-start [project-dir] [--name pool-name] [--agents \"id:type,...\"]"
             echo ""
-            echo "  --name    Pool name (default: basename of project dir)"
-            echo "  --agents  Agent config: \"id:type,id:type\" (default: CC:claude,CX:codex)"
+            echo "  --name    Pool name (default: basename of project dir; interactive prompt if TTY)"
+            echo "  --agents  Agent config: \"id:type,id:type\" (interactive 2-pane menu if TTY)"
             echo ""
-            echo "Agent types: claude, codex"
+            echo "Agent types: claude, codex, gemini"
             echo ""
             echo "Examples:"
             echo "  pool-auto-start /root/projekty/myapp --name myapp"
@@ -44,18 +44,54 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Default agents: CC (claude) + CX (codex)
-[[ -z "$AGENTS_SPEC" ]] && AGENTS_SPEC="CC:claude,CX:codex"
-
 PROJECT_DIR="${PROJECT_DIR:-$(pwd)}"
 
-# Derive pool name from project dir if not provided
+# Interactive: ask for pool name if not provided and stdin is a TTY
+DEFAULT_POOL_NAME=$(basename "$PROJECT_DIR")
 if [[ -z "$POOL_NAME" ]]; then
-    POOL_NAME=$(basename "$PROJECT_DIR")
+    if [[ -t 0 ]]; then
+        echo -n "Jmeno poolu [${DEFAULT_POOL_NAME}]: "
+        read -r POOL_NAME_INPUT
+        POOL_NAME="${POOL_NAME_INPUT:-$DEFAULT_POOL_NAME}"
+    else
+        POOL_NAME="$DEFAULT_POOL_NAME"
+    fi
 fi
 
 SESSION="pool-${POOL_NAME}"
 
+# Interactive: ask which agent type to launch in each of the two default panes
+prompt_agent_type() {
+    local pane_label="$1"
+    local choice
+    echo "" >&2
+    echo "Co spustit v ${pane_label}?" >&2
+    echo "  1) claude --dangerously-skip-permissions --chrome" >&2
+    echo "  2) codex --yolo" >&2
+    echo "  3) gemini --yolo" >&2
+    while true; do
+        echo -n "Volba [1/2/3, default=1]: " >&2
+        read -r choice
+        choice="${choice:-1}"
+        case "$choice" in
+            1) echo "claude"; return ;;
+            2) echo "codex"; return ;;
+            3) echo "gemini"; return ;;
+            *) echo "Neplatna volba." >&2 ;;
+        esac
+    done
+}
+
+if [[ -z "$AGENTS_SPEC" ]]; then
+    if [[ -t 0 ]]; then
+        TYPE1=$(prompt_agent_type "okne 1 (CC, pane ${SESSION}:1.1)")
+        TYPE2=$(prompt_agent_type "okne 2 (CX, pane ${SESSION}:1.2)")
+        AGENTS_SPEC="CC:${TYPE1},CX:${TYPE2}"
+        echo "" >&2
+    else
+        AGENTS_SPEC="CC:claude,CX:claude"
+    fi
+fi
 # Multi-pool isolation: if another pool already lives in the default IPC dir,
 # auto-switch to a per-pool subdirectory to prevent shared inbox-CC/inbox-CX.
 # User-provided POOL_IPC_DIR always wins (explicit override).
@@ -97,6 +133,21 @@ fi
 if [[ ! -d "$PROJECT_DIR" ]]; then
     log_error "Adresar neexistuje: $PROJECT_DIR"
     exit 1
+fi
+
+# Mandatory repository instructions preflight. Claude Code auto-loads CLAUDE.md
+# from cwd, but we fail fast before starting/killing a pool if it is missing.
+CLAUDE_MD="$PROJECT_DIR/CLAUDE.md"
+if [[ ! -s "$CLAUDE_MD" ]]; then
+    log_error "Chybi nebo je prazdny instrukcni soubor: $CLAUDE_MD"
+    log_error "Pool nespoustim — nejdrive dopln CLAUDE.md instrukce."
+    exit 1
+fi
+log_ok "CLAUDE.md instrukce nalezeny: $CLAUDE_MD ($(wc -l < "$CLAUDE_MD" | xargs) radku)"
+if grep -qE '^(## Git Workflow|## Essential Commands|## Critical Rules)' "$CLAUDE_MD"; then
+    log_ok "CLAUDE.md obsahuje hlavni sekce instrukci (Git Workflow / Essential Commands / Critical Rules)."
+else
+    log_warn "CLAUDE.md existuje, ale nevidim standardni hlavni sekce — pokracuji, zkontroluj obsah rucne."
 fi
 
 # Parse agent spec into arrays
@@ -204,21 +255,26 @@ for i in "${!AGENT_IDS[@]}"; do
     # Determine launch command
     case "$local_type" in
         claude)
-            launch_cmd="claude --dangerously-skip-permissions"
+            launch_cmd="claude --dangerously-skip-permissions --chrome"
             ;;
         codex)
             launch_cmd="codex --yolo"
+            ;;
+        gemini)
+            launch_cmd="gemini --yolo"
             ;;
         *)
             launch_cmd="$local_type"
             ;;
     esac
 
-    # Build env exports
-    env_exports="export POOL_NAME=$POOL_NAME"
+    # Build env exports — prepend user PATH so claude/codex/gemini resolve
+    # in non-login tmux panes (which only inherit /usr/bin defaults).
+    env_exports="export PATH=\$HOME/.local/bin:\$HOME/bin:\$PATH"
+    env_exports+=" && export POOL_NAME=$POOL_NAME"
     env_exports+=" && export POOL_AGENT_ID=$local_id"
     env_exports+=" && export POOL_IPC_DIR=$IPC_DIR"
-    env_exports+=" && export POOL_ADMIN_ID=$local_id"
+    env_exports+=" && export POOL_ADMIN_ID=${POOL_ADMIN_ID:-CCM}"
 
     # Legacy compat: set AGENT_A_PANE/AGENT_B_PANE for first two agents
     if [[ $i -eq 0 ]]; then
@@ -235,6 +291,7 @@ for i in "${!AGENT_IDS[@]}"; do
     # Wait for agent to initialize
     wait_time=10
     [[ "$local_type" == "codex" ]] && wait_time=15
+    [[ "$local_type" == "gemini" ]] && wait_time=12
     log_info "Cekam na inicializaci ${local_id} (${wait_time}s)..."
     sleep "$wait_time"
 done
@@ -304,10 +361,14 @@ echo "Status:"
 echo "  pool-status $POOL_NAME"
 echo ""
 
-# Ask if user wants to attach now
-echo -n "Pripojit se k poolu? [Y/n]: "
-read -r ATTACH_CHOICE
-if [[ ! "${ATTACH_CHOICE:-y}" =~ ^[Nn]$ ]]; then
-    log_info "Pripojuji se..."
-    tmux attach -t "$SESSION"
+# Ask if user wants to attach now (skip when not on a TTY — e.g. invoked from
+# the dashboard or another non-interactive context, where reading stdin would
+# block forever).
+if [[ -t 0 ]]; then
+    echo -n "Pripojit se k poolu? [Y/n]: "
+    read -r ATTACH_CHOICE
+    if [[ ! "${ATTACH_CHOICE:-y}" =~ ^[Nn]$ ]]; then
+        log_info "Pripojuji se..."
+        tmux attach -t "$SESSION"
+    fi
 fi

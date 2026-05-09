@@ -2064,8 +2064,8 @@ function renderCards() {
       <span class="plus">+</span> New Pool
     </div>`;
 
-  // Repaint health badges from cached or fresh /api/health
-  if (typeof refreshHealth === 'function') refreshHealth();
+  // Repaint health from cache only (no fetch — polling timer handles refresh)
+  if (typeof paintHealthFromCache === 'function') paintHealthFromCache();
 }
 
 function getStatusDotClass(agent) {
@@ -3160,22 +3160,29 @@ async function loadTemplateChips() {
 }
 
 let _healthTimer = null;
+let _healthCache = null;
+
+function paintHealthFromCache() {
+  if (!_healthCache) return;
+  (_healthCache.pools || []).forEach(p => {
+    const el = document.querySelector(`.health-dot[data-health-pool="${(p.pool || '').replace(/"/g, '\\"')}"]`);
+    if (!el) return;
+    let cls = 'health-ok';
+    const title = `${p.pool}: tmux=${p.tmux_alive ? 'up' : 'DOWN'}, ipc=${p.ipc_writable ? 'ok' : 'BAD'}, registry=${p.registry_ok ? 'ok' : 'MISSING'}, stuck=${p.stuck_warnings}, last=${p.last_activity}`;
+    if (!p.tmux_alive || !p.ipc_writable || !p.registry_ok) cls = 'health-err';
+    else if (p.stuck_warnings > 0) cls = 'health-warn';
+    el.classList.remove('health-ok','health-warn','health-err','health-unknown');
+    el.classList.add(cls);
+    el.title = title;
+  });
+}
+
 async function refreshHealth() {
   try {
     const r = await fetch('/api/health');
     if (!r.ok) return;
-    const data = await r.json();
-    (data.pools || []).forEach(p => {
-      const el = document.querySelector(`.health-dot[data-health-pool="${(p.pool || '').replace(/"/g, '\\"')}"]`);
-      if (!el) return;
-      let cls = 'health-ok';
-      let title = `${p.pool}: tmux=${p.tmux_alive ? 'up' : 'DOWN'}, ipc=${p.ipc_writable ? 'ok' : 'BAD'}, registry=${p.registry_ok ? 'ok' : 'MISSING'}, stuck=${p.stuck_warnings}, last=${p.last_activity}`;
-      if (!p.tmux_alive || !p.ipc_writable || !p.registry_ok) cls = 'health-err';
-      else if (p.stuck_warnings > 0) cls = 'health-warn';
-      el.classList.remove('health-ok','health-warn','health-err','health-unknown');
-      el.classList.add(cls);
-      el.title = title;
-    });
+    _healthCache = await r.json();
+    paintHealthFromCache();
   } catch (e) { /* silent */ }
 }
 
