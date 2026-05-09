@@ -984,6 +984,8 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
     </select>
   </div>
   <div class="header-right">
+    <button class="notif-toggle" onclick="saveWorkspace()" title="Save current layout/density/filters/selection as workspace">WS&nbsp;Save</button>
+    <button class="notif-toggle" onclick="loadWorkspace(true)" title="Load saved workspace">WS&nbsp;Load</button>
     <button class="notif-toggle" id="notif-toggle" onclick="toggleNotifications()" title="Browser notifications">N</button>
     <button class="sound-toggle" id="sound-toggle" onclick="toggleSound()" title="Sound on new message">S</button>
     <span id="last-update">--</span>
@@ -1352,6 +1354,7 @@ function connectSSE() {
       updateTerminalSelectors();
       updateMsgFilterPools();
       updateControlButtons();
+      autoRestoreWorkspace();
       if (selectedPool) {
         const still = pools.find(p => p.pool === selectedPool || p.session === selectedPool);
         if (!still) {
@@ -1442,6 +1445,66 @@ function applyDensity() {
   document.body.dataset.density = currentDensity;
   const sel = document.getElementById('density-select');
   if (sel) sel.value = currentDensity;
+}
+
+let workspaceRestored = false;
+
+function saveWorkspace() {
+  const ws = {
+    layout: currentLayout,
+    density: currentDensity,
+    selectedPool,
+    filterPool: document.getElementById('msg-filter-pool')?.value || '',
+    filterAgent: document.getElementById('msg-filter-agent')?.value || '',
+    search: document.getElementById('msg-filter-search')?.value || '',
+    composerTarget: document.getElementById('composer-target')?.value || 'ALL'
+  };
+  try {
+    localStorage.setItem('dashboard_workspace', JSON.stringify(ws));
+    toast('Workspace saved', 'success');
+  } catch (e) {
+    toast('Workspace save failed: ' + e.message, 'error');
+  }
+}
+
+function loadWorkspace(showToast) {
+  let ws = null;
+  try { ws = JSON.parse(localStorage.getItem('dashboard_workspace') || 'null'); } catch (e) {}
+  if (!ws) {
+    if (showToast) toast('No saved workspace', 'error');
+    return false;
+  }
+  if (ws.layout) setLayout(ws.layout);
+  if (ws.density) setDensity(ws.density);
+  const fp = document.getElementById('msg-filter-pool');
+  const fa = document.getElementById('msg-filter-agent');
+  const fs = document.getElementById('msg-filter-search');
+  if (fp && ws.filterPool !== undefined) fp.value = ws.filterPool;
+  if (fa && ws.filterAgent !== undefined) fa.value = ws.filterAgent;
+  if (fs && ws.search !== undefined) fs.value = ws.search;
+  if (ws.selectedPool) {
+    const p = pools.find(x => x.pool === ws.selectedPool || x.session === ws.selectedPool);
+    if (p) selectPool(p.pool, p.session);
+  }
+  if (ws.composerTarget) {
+    const sel = document.getElementById('composer-target');
+    if (sel) {
+      // Defer in case targets not yet populated
+      setTimeout(() => {
+        if ([...sel.options].some(o => o.value === ws.composerTarget)) sel.value = ws.composerTarget;
+      }, 50);
+    }
+  }
+  applyMsgFilter();
+  if (showToast) toast('Workspace loaded', 'success');
+  return true;
+}
+
+function autoRestoreWorkspace() {
+  if (workspaceRestored) return;
+  if (!Array.isArray(pools) || pools.length === 0) return;
+  workspaceRestored = true;
+  loadWorkspace(false);
 }
 
 function applyLayout() {
