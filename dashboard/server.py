@@ -725,6 +725,119 @@ def api_pool_diagnostics(name):
     return jsonify(out)
 
 
+@app.route("/api/pool/<name>/bundle")
+def api_pool_bundle(name):
+    pool = find_pool(name)
+    if not pool:
+        return jsonify({"error": "Pool not found"}), 404
+    ipc_dir = pool.get("ipc_dir", "")
+    msg_limit = max(1, min(int(request.args.get("messages", 100) or 100), 2000))
+
+    bundle = {
+        "pool": pool,
+        "registry": None,
+        "messages": get_messages(ipc_dir, limit=msg_limit) if ipc_dir else [],
+        "files": [],
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime()),
+    }
+
+    reg_path = resolve_registry_path(ipc_dir, name)
+    if reg_path and os.path.isfile(reg_path):
+        try:
+            with open(reg_path) as f:
+                bundle["registry"] = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            bundle["registry"] = None
+
+    if ipc_dir and os.path.isdir(ipc_dir):
+        try:
+            for entry in sorted(os.listdir(ipc_dir)):
+                full = os.path.join(ipc_dir, entry)
+                if not os.path.isfile(full):
+                    continue
+                if entry == "admin-chat.log" or (entry.startswith("inbox-") and entry.endswith(".jsonl")) or entry.endswith(".json"):
+                    bundle["files"].append({"file": entry, "size": os.path.getsize(full)})
+        except OSError:
+            pass
+
+    return jsonify(bundle)
+
+
+def _count_inbox_unread(path):
+    if not path or not os.path.isfile(path):
+        return 0
+    count = 0
+    try:
+        with open(path, "r", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if entry.get("status") == "unread":
+                    count += 1
+    except OSError:
+        pass
+    return count
+
+
+@app.route("/api/pool/<name>/stuck")
+def api_pool_stuck(name):
+    pool = find_pool(name)
+    if not pool:
+        return jsonify({"error": "Pool not found"}), 404
+    ipc_dir = pool.get("ipc_dir", "")
+    unread_threshold = max(1, int(request.args.get("unread_minutes", 10) or 10)) * 60
+    idle_threshold = max(1, int(request.args.get("idle_minutes", 30) or 30)) * 60
+
+    warnings = []
+    now = time.time()
+    agents = pool.get("agents", [])
+
+    for agent in agents:
+        agent_id = agent.get("id", "")
+        if not agent_id:
+            continue
+        inbox = os.path.join(ipc_dir, f"inbox-{agent_id}.jsonl") if ipc_dir else ""
+        unread = _count_inbox_unread(inbox)
+        if unread > 0 and os.path.isfile(inbox):
+            age = now - os.path.getmtime(inbox)
+            if age >= unread_threshold:
+                warnings.append({
+                    "agent": agent_id,
+                    "reason": "unread_old",
+                    "severity": "warning",
+                    "detail": f"{unread} unread message(s), inbox idle {int(age)}s",
+                })
+
+        pane = agent.get("pane", "")
+        if pane:
+            pid = run_cmd(f"tmux display-message -t '{pane}' -p '#{{pane_pid}}'", timeout=3)
+            if not pid:
+                warnings.append({
+                    "agent": agent_id,
+                    "reason": "pane_missing",
+                    "severity": "error",
+                    "detail": f"tmux pane {pane} not found",
+                })
+
+    log_path = os.path.join(ipc_dir, "admin-chat.log") if ipc_dir else ""
+    if log_path and os.path.isfile(log_path):
+        log_age = now - os.path.getmtime(log_path)
+        if log_age >= idle_threshold:
+            warnings.append({
+                "agent": "*",
+                "reason": "no_heartbeat",
+                "severity": "info",
+                "detail": f"admin-chat.log idle {int(log_age)}s",
+            })
+
+    return jsonify({"pool": name, "warnings": warnings})
+
+
 @app.route("/api/agent/restart", methods=["POST"])
 def api_agent_restart():
     data = request.get_json(silent=True) or {}
