@@ -977,6 +977,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
           </select>
         </div>
         <button class="pin-bottom-btn active" id="pin-bottom-btn" onclick="togglePinBottom()" title="Auto-scroll">&#8595;</button>
+        <button class="pin-bottom-btn" id="pause-btn" onclick="togglePauseMessages()" title="Pause live message rendering">&#10074;&#10074;</button>
       </div>
     </div>
     <div class="panel-body" id="msg-scroll">
@@ -1200,6 +1201,8 @@ let selectedPool = null;
 let poolDetail = null;
 let allMessages = [];
 let pinBottom = true;
+let messagesPaused = false;
+let pausedBufferedCount = 0;
 let soundEnabled = false;
 let notifEnabled = false;
 let authToken = (new URLSearchParams(location.search).get('token')) || localStorage.getItem('dashboard_token') || '';
@@ -1303,8 +1306,13 @@ function connectSSE() {
       // Add to allMessages, keep last 500
       allMessages.push(msg);
       if (allMessages.length > 500) allMessages = allMessages.slice(-500);
-      renderMessages();
-      notifyNewMessage(msg);
+      if (messagesPaused) {
+        pausedBufferedCount++;
+        updatePauseButton();
+      } else {
+        renderMessages();
+        notifyNewMessage(msg);
+      }
     } catch(err) {
       console.error('SSE message parse error:', err);
     }
@@ -1812,6 +1820,30 @@ function togglePinBottom() {
   if (pinBottom) {
     const scroll = document.getElementById('msg-scroll');
     scroll.scrollTop = scroll.scrollHeight;
+  }
+}
+
+function togglePauseMessages() {
+  messagesPaused = !messagesPaused;
+  if (!messagesPaused) {
+    pausedBufferedCount = 0;
+    renderMessages();
+  }
+  updatePauseButton();
+}
+
+function updatePauseButton() {
+  const btn = document.getElementById('pause-btn');
+  if (!btn) return;
+  btn.classList.toggle('active', messagesPaused);
+  if (messagesPaused) {
+    btn.textContent = pausedBufferedCount > 0
+      ? '▶ ' + pausedBufferedCount
+      : '▶';
+    btn.title = 'Resume live messages' + (pausedBufferedCount > 0 ? ' (' + pausedBufferedCount + ' buffered)' : '');
+  } else {
+    btn.innerHTML = '&#10074;&#10074;';
+    btn.title = 'Pause live message rendering';
   }
 }
 
@@ -2531,7 +2563,11 @@ setInterval(async () => {
         if (added) {
           allMessages.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
           if (allMessages.length > 500) allMessages = allMessages.slice(-500);
-          renderMessages();
+          if (messagesPaused) {
+            updatePauseButton();
+          } else {
+            renderMessages();
+          }
         }
       }
     }
