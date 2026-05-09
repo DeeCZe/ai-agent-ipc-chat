@@ -51,6 +51,22 @@ _cache_lock = threading.Lock()
 CACHE_TTL = 3
 
 
+def resolve_registry_path(ipc_dir, pool_name=None):
+    """Resolve pool registry. Per-pool file pool-${name}.json preferred,
+    fallback to legacy pool.json. Returns "" if nothing exists.
+    Multi-pool aware: pools sharing IPC_DIR don't overwrite each other."""
+    if not ipc_dir:
+        return ""
+    if pool_name:
+        per_pool = os.path.join(ipc_dir, f"pool-{pool_name}.json")
+        if os.path.isfile(per_pool):
+            return per_pool
+    legacy = os.path.join(ipc_dir, "pool.json")
+    if os.path.isfile(legacy):
+        return legacy
+    return per_pool if pool_name else legacy  # path to use for new writes
+
+
 def run_cmd(cmd, timeout=10, env=None):
     """Run shell command and return stdout."""
     try:
@@ -244,7 +260,7 @@ def restart_pool(session, pool_name):
     if not pool:
         return False
     ipc_dir = pool.get("ipc_dir", "")
-    reg_path = os.path.join(ipc_dir, "pool.json") if ipc_dir else ""
+    reg_path = resolve_registry_path(ipc_dir, pool_name)
     project_dir = ""
     agents_spec = "CC:claude,CX:codex"
     if reg_path and os.path.isfile(reg_path):
@@ -284,10 +300,10 @@ def add_agent_to_pool(session, agent_id, agent_type):
             ["tmux", "send-keys", "-t", pane_ref, f"{env_cmd} && {launch}", "Enter"],
             timeout=5, capture_output=True
         )
-        # Update pool.json
+        # Update registry (per-pool preferred, legacy fallback)
         if ipc_dir:
-            reg_path = os.path.join(ipc_dir, "pool.json")
-            if os.path.isfile(reg_path):
+            reg_path = resolve_registry_path(ipc_dir, pool_name)
+            if reg_path and os.path.isfile(reg_path):
                 with open(reg_path) as f:
                     reg = json.load(f)
                 reg["agents"].append({"id": agent_id, "type": agent_type, "pane": pane_ref})
@@ -303,8 +319,8 @@ def remove_agent_from_pool(session, agent_id):
     ipc_dir = find_pool_ipc_dir(pool_name)
     if not ipc_dir:
         return False
-    reg_path = os.path.join(ipc_dir, "pool.json")
-    if not os.path.isfile(reg_path):
+    reg_path = resolve_registry_path(ipc_dir, pool_name)
+    if not reg_path or not os.path.isfile(reg_path):
         return False
     try:
         with open(reg_path) as f:
@@ -360,7 +376,7 @@ def api_pool_detail(name):
         return jsonify({"error": "Pool not found"}), 404
     ipc_dir = pool.get("ipc_dir", "")
     pool["messages"] = get_messages(ipc_dir, limit=20)
-    reg_path = os.path.join(ipc_dir, "pool.json") if ipc_dir else ""
+    reg_path = resolve_registry_path(ipc_dir, name)
     if reg_path and os.path.isfile(reg_path):
         try:
             with open(reg_path) as f:
@@ -595,7 +611,7 @@ def terminal_ws(ws, session, pane_index):
 # --- Startup: auto-fix pool registries ---
 
 def auto_fix_pools():
-    """Run pool-fix on startup to ensure all pools have pool.json."""
+    """Run pool-fix on startup to ensure all pools have a per-pool registry."""
     try:
         subprocess.run(["pool-fix"], timeout=15, capture_output=True)
     except (subprocess.TimeoutExpired, subprocess.SubprocessError, FileNotFoundError):

@@ -11,6 +11,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Kompletní dokumentace co přidat do projektu pro IPC funkčnost
 - Environment variables template
 - IPC directory structure requirements
+- **`scripts/ipc-ping`** — canonical generic agent ping. Resolves target pane from per-pool registry, falls back to legacy `AGENT_A_PANE`/`AGENT_B_PANE` env vars. Supports `--check` and `--list`.
+- **`scripts/pool-status`** — multi-pool status overview (table or `--json` mode). Lists all detected pool sessions with agent state.
+- **`docs/ARCHITECTURE.md`**, **`DEVELOPMENT.md`**, **`ONBOARDING.md`**, **`OPERATIONS.md`**, **`WIRE_PROTOCOL.md`** — full operator + contributor documentation set.
+- **`.gitignore`** — excludes `ipc/` runtime, `__pycache__`, claude-mem auto-stubs.
+
+### Changed
+- **Per-pool registry**: pool registry file is now `pool-${POOL_NAME}.json` (legacy `pool.json` mirrored only when one pool occupies the IPC dir). All consumers updated:
+  - `scripts/pool-env` reads per-pool registry, falls back to legacy.
+  - `scripts/pool-fix` validates the per-pool registry (not the legacy alias).
+  - `dashboard/server.py` adds `resolve_registry_path()` helper used by all registry consumers.
+- **`scripts/ping-a` / `scripts/ping-b`**: reduced to thin backwards-compatible wrappers around `ipc-ping CC` / `ipc-ping CX`. Single source of pane resolution and ACK protocol.
+- **`scripts/pool-dashboard`**: removed stray `local` keyword in non-function scope (caused bash error in some shells).
+- **`CLAUDE.md`** environment-variable section: `POOL_NAME` documented as the multi-pool key; example paths and pane targets now use `pool-${POOL_NAME}` derivation. Auto-generated CogniLayer block removed.
 
 ### Fixed
 - **pool-auto-start multi-pool isolation** — when a second pool starts in the same project directory, the script auto-detects existing `pool-*.json` registries in `$PROJECT_DIR/ipc/` and switches the new pool to an isolated subdirectory `$PROJECT_DIR/ipc/$POOL_NAME/`. Prevents shared `inbox-CC.jsonl` / `inbox-CX.jsonl` collisions between pools using default agent IDs. Explicit `POOL_IPC_DIR` env var still wins.

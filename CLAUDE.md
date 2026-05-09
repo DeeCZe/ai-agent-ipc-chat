@@ -86,18 +86,28 @@ See `docs/SKILLS.md` for detailed skill documentation.
 Required environment variables (add to `~/.bashrc`):
 
 ```bash
+# Pool identification (REQUIRED for multi-pool setups)
+export POOL_NAME="myproject"                           # Tags every message with pool origin
+
 # Agent identity (A/B for legacy, CC/CX/CCM for JSONL)
 export POOL_ADMIN_ID="CC"
 
 # IPC paths (customize for your project)
-export POOL_IPC_LOG="/root/projekty/creator/ipc/admin-chat.log"
-export POOL_IPC_LOCK="/root/projekty/creator/ipc/.lock"
-export POOL_IPC_DIR="/root/projekty/creator/ipc"
+export POOL_IPC_DIR="/root/projekty/myproject/ipc"
+export POOL_IPC_LOG="/root/projekty/myproject/ipc/admin-chat.log"
+export POOL_IPC_LOCK="/root/projekty/myproject/ipc/.lock"
 
-# tmux pane targets
-export AGENT_A_PANE="pool:1.1"                        # Target pane for Agent A (CC)
-export AGENT_B_PANE="pool:1.2"                        # Target pane for Agent B (CX)
+# tmux pane targets (derived from POOL_NAME: pool-${POOL_NAME})
+export AGENT_A_PANE="pool-myproject:1.1"               # Target pane for Agent A (CC)
+export AGENT_B_PANE="pool-myproject:1.2"               # Target pane for Agent B (CX)
 ```
+
+**POOL_NAME** is the key to multi-pool support:
+- Every JSONL message includes `"pool":"myproject"` field
+- `ping-a`/`ping-b` derive tmux session as `pool-${POOL_NAME}`
+- `ipc-read` displays `[myproject]` prefix on messages with pool field
+- `pool-msg` admin chat lines include `pool:myproject`
+- `pool-auto-start` automatically exports POOL_NAME to both agent panes
 
 **Note:** Agents can run in any directory. IPC works as long as `POOL_IPC_*` paths point to a valid IPC directory with proper permissions.
 
@@ -363,88 +373,3 @@ git push origin main
 
 This IPC system is actively used in: `/root/projekty/creator` project
 
-# === COGNILAYER (auto-generated, nemaz) ===
-
-## CogniLayer v4 Aktivni
-Trvala pamet + code intelligence je ZAPNUTA.
-PRI PRVNI ZPRAVE UZIVATELE v teto session mu strucne rekni:
-  'CogniLayer v4 aktivni — trvala pamet zapnuta. Napis /cognihelp pro prehled prikazu.'
-Rekni to JEDNOU, strucne, pak pokracuj s jeho pozadavkem.
-
-## Nastroje — JAK PRACOVAT
-
-PRVNI SPUSTENI NA PROJEKTU:
-Kdyz DNA ukazuje "[nova session]" nebo "[prvni session]":
-1. Spust /onboard — zaindexuje docs projektu (PRD, README), vytvori zakladni pamet
-2. Spust code_index() — vytvori AST index pro code intelligence
-Oboje je jednorazove. Potom se aktualizuje inkrementalne.
-Pokud file_search nebo code_search vraci prazdno → jeste nebyly spusteny.
-
-NEJDRIV POCHOP (pred zmenami):
-- memory_search(query) → co vime? Minule bugy, rozhodnuti, gotchas
-- code_context(symbol) → jak kod funguje? Kdo vola, co vola, zavislosti
-- file_search(query) → hledej v docs projektu (PRD, README) bez cteni celych souboru
-- code_search(query) → najdi kde je funkce/trida definovana
-Pouzij OBOJI pamet + code nastroje pro uplny obraz. Jsou rychle — volej paralelne.
-
-PRED RIZIKOVOU ZMENOU (povinne):
-- Prejmenovani, mazani, presun funkce/tridy → code_impact(symbol) NEJDRIV
-- Zmena signatury nebo navratove hodnoty → code_impact(symbol) NEJDRIV
-- Uprava sdilenych utilit pouzivanych v mnoha souborech → code_impact(symbol) NEJDRIV
-- TAKE: memory_search(symbol) → over souvisejici rozhodnuti nebo zname gotchas
-Oboji je nutne. Struktura rekne co se rozbije, pamet rekne PROC to bylo tak postavene.
-
-PO DOKONCENI PRACE:
-- memory_write(content) → uloz dulezite zjisteni okamzite
-  (error_fix, gotcha, pattern, api_contract, procedure, decision)
-- session_bridge(action="save", content="Progress: ...; Open: ...")
-NECEKEJ na /harvest — session muze crashnout.
-
-PROTOKOL PAMETI PRO SUBAGENTY:
-Pri spousteni Agent nastroje pro pruzkum nebo analyzu:
-- Zadat v promptu: syntetizovat nalezy do konsolidovanych memory_write(content, type, tags="subagent,<tema-ukolu>") faktu
-  Priradit popisny tag kazemu subagentovi (napr. tags="subagent,auth-review", tags="subagent,perf-analysis")
-- NEPSAT kazdy objev zvlast — seskupit souvisejici nalezy do ucelenych faktu
-- Zapisovat do pameti az jako POSLEDNI krok pred return, ne prubezne — setri turns a tokeny
-- Kazdy fakt musi byt samostatny se specifickymi detaily (cesty k souborum, hodnoty, kod)
-- Kdyz se nalezy tykaji konkretniho souboru, pridat domain a source_file pro lepsi vyhledavani a detekci zastaralosti
-- Ukoncit kazdy fakt radkem 'Search: klicove1, klicove2' — keywords UVNITR faktu preziji context compaction
-- Zaznamenat i vyznamne negativni nalezy (napr. 'rate limiting v src/api/ neexistuje' — zabrani opakovani hledani)
-- Vratit: akcni shrnuti (cesty k souborum, nazvy funkci, konkretni hodnoty) + co bylo ulozeno + klicova slova pro memory_search
-- Pokud MCP nastroje nejsou dostupne nebo selzou → vratit klicove poznatky primo v textu jako fallback
-- Spoustet subagenty jako foreground (default) pro spolehlive MCP — uzivatel muze Ctrl+B presunout na pozadi pozdeji
-Proc: bez protokolu subagent vraci vsechna data do parent kontextu (40K+ tokenu).
-S protokolem nalezy jdou do DB a parent dostane ~500 tokenu shrnuti + on-demand memory_search.
-
-PRED DEPLOY/PUSH:
-- verify_identity(action_type="...") → povinna safety brana
-- Pokud BLOCKED → ZASTAV a zeptej se uzivatele
-- Pokud VERIFIED → PRECTI uzivateli cilovy server a pozadej potvrzeni
-
-## VERIFY-BEFORE-ACT
-Kdyz memory_search vrati fakt oznaceny ⚠ STALE:
-1. Precti zdrojovy soubor a over ze fakt stale plati
-2. Pokud se zmenil → aktualizuj pres memory_write
-3. NIKDY nedelej zmeny na zaklade STALE faktu bez overeni
-
-## Sprava procesu (Windows)
-- NIKDY nepouzivej `taskkill //F //IM node.exe` — zabije VSECHNY Node.js VCETNE Claude Code CLI!
-- Pouzij: `npx kill-port PORT` nebo najdi PID pres `netstat -ano | findstr :PORT` pak `taskkill //F //PID XXXX`
-
-## Git pravidla
-- Commituj casto, male atomicke zmeny. Format: "[typ] co a proc"
-- commit = Tier 1 (delej sam). push = Tier 3 (verify_identity).
-
-## Project DNA: agent
-Stack: neznamy
-Style: [neznamy]
-Structure: ?
-Deploy: [NENASTAVENO]
-Active: [nova session]
-Last: [prvni session]
-
-## Last Session Bridge
-[Emergency bridge — running bridge nebyl aktualizovan]
-Zadne zmeny ani fakty v teto session.
-
-# === END COGNILAYER ===

@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ipc-ping — Generic agent ping (replaces ping-a/ping-b)
+# Usage: ipc-ping <agent-id> "message"
+#        ipc-ping <agent-id> --check
+#        ipc-ping --list              (list agents in current pool)
+#
+# Looks up target agent pane from pool registry (ipc/pool.json).
+# Falls back to AGENT_A_PANE/AGENT_B_PANE env vars for CC/CX.
+
+IPC_DIR="${POOL_IPC_DIR:-}"
+POOL="${POOL_NAME:-}"
+FROM="${POOL_AGENT_ID:-${POOL_ADMIN_ID:-}}"
+TYPE="${IPC_TYPE:-message}"
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+# Resolve pool registry path. Prefer per-pool file pool-${POOL_NAME}.json,
+# fallback to legacy pool.json. Multi-pool setups share IPC_DIR without
+# overwriting each other's registry.
+registry() {
+    local reg=""
+    if [[ -n "$IPC_DIR" ]]; then
+        if [[ -n "$POOL" && -f "$IPC_DIR/pool-${POOL}.json" ]]; then
+            reg="$IPC_DIR/pool-${POOL}.json"
+        elif [[ -f "$IPC_DIR/pool.json" ]]; then
+            reg="$IPC_DIR/pool.json"
+        fi
+    fi
+    echo "$reg"
+}
+
+# Look up agent pane from pool.json
+lookup_pane() {
+    local agent_id="$1"
+    local reg
+    reg=$(registry)
+
+    # Try pool.json first
+    if [[ -n "$reg" ]] && command -v jq &>/dev/null; then
+        local pane
+        pane=$(jq -r --arg id "$agent_id" '.agents[] | select(.id == $id) | .pane' "$reg" 2>/dev/null || echo "")
+        if [[ -n "$pane" && "$pane" != "null" ]]; then
+            echo "$pane"
+            return
+        fi
+    fi
+
+    # Fallback: legacy CC/CX env vars
+    local upper="${agent_id^^}"
+    case "$upper" in
+        CC) echo "${AGENT_A_PANE:-}"; return ;;
+        CX) echo "${AGENT_B_PANE:-}"; return ;;
+    esac
+
+    # Fallback: derive from POOL_NAME
+    if [[ -n "$POOL" ]]; then
+        # Try registry with case-insensitive match
+        if [[ -n "$reg" ]] && command -v jq &>/dev/null; then
+            local pane
+            pane=$(jq -r --arg id "$upper" '.agents[] | select(.id == ($id | ascii_upcase)) | .pane' "$reg" 2>/dev/null || echo "")
+            if [[ -n "$pane" && "$pane" != "null" ]]; then
+                echo "$pane"
+                return
+            fi
+        fi
+    fi
+
+    echo ""
+}
+
+# Look up agent type from pool.json
+lookup_type() {
+    local agent_id="$1"
+    local reg
+    reg=$(registry)
+    if [[ -n "$reg" ]] && command -v jq &>/dev/null; then
+        jq -r --arg id "$agent_id" '.agents[] | select(.id == $id) | .type // "unknown"' "$reg" 2>/dev/null || echo "unknown"
+    else
+        echo "unknown"
+    fi
+}
+
+# Resolve sender identity
+resolve_from() {
+    if [[ -n "$FROM" ]]; then
+        echo "$FROM"
+        return
+    fi
+    # Try to figure out who we are from pool.json + current pane
+    echo "UNKNOWN"
+}
+
+# List agents in current pool
+list_agents() {
+    local reg
+    reg=$(registry)
+    if [[ -n "$reg" ]] && command -v jq &>/dev/null; then
+        echo -e "${CYAN}Agents in pool:${NC}"
+        jq -r '.agents[] | "  \(.id) (\(.type)) → \(.pane)"' "$reg" 2>/dev/null
+    else
+        echo -e "${YELLOW}No pool.json found.${NC}"
+        echo "  Legacy mode: CC (AGENT_A_PANE=${AGENT_A_PANE:-unset})"
+        echo "  Legacy mode: CX (AGENT_B_PANE=${AGENT_B_PANE:-unset})"
+    fi
+}
+
+# Check if target agent is running
+check_agent() {
+    local pane="$1"
+    if [[ -z "$pane" ]]; then
+        echo "not_found"
+        return
+    fi
+
+    # Extract session from pane target (e.g., pool-familyeye:1.1 → pool-familyeye)
+    local session="${pane%%:*}"
+    if ! tmux has-session -t "$session" 2>/dev/null; then
+        echo "not_running"
+        return
+    fi
+
+    local cmd
+    cmd=$(tmux display-message -t "$pane" -p '#{pane_current_command}' 2>/dev/null || echo "")
+
+    if [[ -z "$cmd" ]]; then
+        echo "not_running"
+    elif [[ "$cmd" == "bash" || "$cmd" == "zsh" || "$cmd" == "sh" ]]; then
+        echo "idle:$cmd"
+    else
+        echo "running:$cmd"
+    fi
+}
+
+# --- Main ---
+
+TARGET="${1:-}"
+
+# Special modes
+case "${TARGET}" in
+    --list|-l)
+        list_agents
+        exit 0
+        ;;
+    -h|--help|"")
+        echo "Usage: ipc-ping <agent-id> \"message\""
+        echo "       ipc-ping <agent-id> --check"
+        echo "       ipc-ping --list"
+        echo ""
+        echo "  Sends message to agent identified by ID (from pool.json registry)."
+        echo "  Backwards compatible: CC and CX resolve to AGENT_A_PANE/AGENT_B_PANE."
+        echo ""
+        echo "Examples:"
+        echo "  ipc-ping CX \"Review my changes\""
+        echo "  ipc-ping architect \"Implement auth module\""
+        echo "  ipc-ping reviewer --check"
+        exit 0
+        ;;
+esac
+
+# Check mode
+if [[ "${2:-}" == "--check" ]]; then
+    pane=$(lookup_pane "$TARGET")
+    if [[ -z "$pane" ]]; then
+        echo -e "${RED}Agent '$TARGET' not found in registry${NC}"
+        exit 1
+    fi
+    status=$(check_agent "$pane")
+    echo "$status"
+    exit 0
+fi
+
+# Message mode
+if [[ $# -lt 2 ]]; then
+    echo "Usage: ipc-ping <agent-id> \"message\""
+    exit 1
+fi
+
+shift
+msg="$*"
+msg="${msg//$'\n'/ }"
+msg="${msg//$'\r'/ }"
+
+# Look up target pane
+PANE_TARGET=$(lookup_pane "$TARGET")
+
+if [[ -z "$PANE_TARGET" ]]; then
+    echo -e "${RED}[ERR]${NC} Agent '$TARGET' not found."
+    echo "  Use 'ipc-ping --list' to see available agents."
+    echo "  Or set AGENT_A_PANE/AGENT_B_PANE for legacy CC/CX."
+    exit 1
+fi
+
+# Check if target is running
+agent_state=$(check_agent "$PANE_TARGET")
+
+if [[ "$agent_state" == "not_running" || "$agent_state" == "not_found" ]]; then
+    echo -e "${YELLOW}[WARN]${NC} Agent '$TARGET' neni aktivni v pane $PANE_TARGET"
+    echo "       Spust pool: pool-auto-start"
+    exit 1
+fi
+
+if [[ "$agent_state" == idle:* ]]; then
+    shell=${agent_state#idle:}
+    echo -e "${YELLOW}[WARN]${NC} Pane $PANE_TARGET bezi '$shell' — agent mozna neni spusten."
+    echo ""
+fi
+
+# Resolve sender
+SENDER=$(resolve_from)
+
+# Send via JSONL ipc-send
+if command -v ipc-send &>/dev/null; then
+    ipc-send "$SENDER" "$TARGET" "$TYPE" "$msg"
+    echo -e "${GREEN}[OK]${NC} Zprava ulozena do inbox-${TARGET}.jsonl"
+else
+    echo -e "${RED}[ERR]${NC} ipc-send nenalezen!"
+    exit 1
+fi
+
+# Nudge via tmux
+if tmux list-panes -t "$PANE_TARGET" >/dev/null 2>&1; then
+    NOTIF="Mas novou zpravu od ${SENDER}${POOL:+ [pool:$POOL]}. Spust: ipc-read $TARGET"
+    tmux send-keys -t "$PANE_TARGET" -l "$NOTIF" 2>/dev/null || true
+    sleep 0.3
+    tmux send-keys -t "$PANE_TARGET" Enter 2>/dev/null || true
+    echo -e "${GREEN}[OK]${NC} Agent '$TARGET' notifikovan v pane $PANE_TARGET"
+fi
+
+echo ""
+echo "Zprava: $msg"

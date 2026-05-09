@@ -131,7 +131,7 @@ fi
 if $BG; then
     # Background mode
     echo -e "${BLUE}Starting dashboard in background...${NC}"
-    local cmd=("python3" "$DASHBOARD_DIR/server.py" "--port" "$PORT" "--host" "$HOST")
+    cmd=("python3" "$DASHBOARD_DIR/server.py" "--port" "$PORT" "--host" "$HOST")
     [[ -n "$TOKEN" ]] && cmd+=("--token" "$TOKEN")
     nohup "${cmd[@]}" > "$LOG_FILE" 2>&1 &
     local_pid=$!
@@ -154,7 +154,7 @@ else
     echo -e "${GREEN}Pool Dashboard${NC} — http://localhost:$PORT"
     echo -e "${BLUE}Press Ctrl+C to stop${NC}"
     echo ""
-    local cmd=("python3" "$DASHBOARD_DIR/server.py" "--port" "$PORT" "--host" "$HOST")
+    cmd=("python3" "$DASHBOARD_DIR/server.py" "--port" "$PORT" "--host" "$HOST")
     [[ -n "$TOKEN" ]] && cmd+=("--token" "$TOKEN")
     exec "${cmd[@]}"
 fi

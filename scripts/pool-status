@@ -1,0 +1,403 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# pool-status — Multi-pool status overview
+# Usage: pool-status              — show all pools
+#        pool-status familyeye    — show specific pool detail
+#        pool-status --json       — JSON output for TUI/dashboard consumption
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+DIM='\033[2m'
+NC='\033[0m'
+
+MODE="table"
+FILTER=""
+
+for arg in "$@"; do
+    case "$arg" in
+        --json) MODE="json" ;;
+        -h|--help)
+            echo "Usage: pool-status [pool-name] [--json]"
+            echo ""
+            echo "  pool-status              Show all pools"
+            echo "  pool-status familyeye    Show specific pool detail"
+            echo "  pool-status --json       JSON output for programmatic use"
+            exit 0
+            ;;
+        *) FILTER="$arg" ;;
+    esac
+done
+
+# Detect agent status from pane command
+agent_status() {
+    local pane="$1"
+    local cmd
+    cmd=$(tmux display-message -t "$pane" -p '#{pane_current_command}' 2>/dev/null || echo "")
+
+    if [[ -z "$cmd" ]]; then
+        echo "OFF"
+    elif [[ "$cmd" == "bash" || "$cmd" == "zsh" || "$cmd" == "sh" ]]; then
+        echo "IDLE"
+    elif [[ "$cmd" == "claude" ]]; then
+        echo "CC"
+    elif [[ "$cmd" == "node" || "$cmd" == "codex" ]]; then
+        echo "CX"
+    else
+        echo "$cmd"
+    fi
+}
+
+# Count unread messages in inbox
+count_unread() {
+    local inbox="$1"
+    if [[ -f "$inbox" && -s "$inbox" ]]; then
+        grep -c '"status":"unread"' "$inbox" 2>/dev/null || echo "0"
+    else
+        echo "0"
+    fi
+}
+
+# Get last activity timestamp from admin chat log
+last_activity() {
+    local log="$1"
+    if [[ -f "$log" && -s "$log" ]]; then
+        local last_line last_ts
+        last_line=$(tail -1 "$log" 2>/dev/null || echo "")
+
+        # Try ISO format with timezone (2026-04-09T09:13:17+02:00)
+        last_ts=$(echo "$last_line" | grep -oP '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+\-]\d{2}:\d{2}' | head -1 || echo "")
+        # Try plain format (2026-04-09 09:13:17)
+        [[ -z "$last_ts" ]] && last_ts=$(echo "$last_line" | grep -oP '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}' || echo "")
+
+        if [[ -n "$last_ts" ]]; then
+            local last_epoch now_epoch diff
+            last_epoch=$(date -d "$last_ts" +%s 2>/dev/null || echo "0")
+            now_epoch=$(date +%s)
+            diff=$((now_epoch - last_epoch))
+            if [[ "$diff" -lt 0 ]]; then
+                echo "now"
+            elif [[ "$diff" -lt 60 ]]; then
+                echo "${diff}s ago"
+            elif [[ "$diff" -lt 3600 ]]; then
+                echo "$((diff / 60))m ago"
+            elif [[ "$diff" -lt 86400 ]]; then
+                echo "$((diff / 3600))h ago"
+            else
+                echo "$((diff / 86400))d ago"
+            fi
+        else
+            echo "-"
+        fi
+    else
+        echo "-"
+    fi
+}
+
+# Get total message count from log
+msg_count() {
+    local log="$1"
+    if [[ -f "$log" && -s "$log" ]]; then
+        wc -l < "$log" | tr -d ' '
+    else
+        echo "0"
+    fi
+}
+
+# Discover IPC directory for a session by reading child process environment
+find_ipc_dir() {
+    local session="$1"
+    local pane_pid child_pid ipc_dir
+
+    # Get pane shell PID
+    pane_pid=$(tmux display-message -t "$session:1.1" -p '#{pane_pid}' 2>/dev/null || echo "")
+    [[ -z "$pane_pid" ]] && { echo ""; return; }
+
+    # Check child processes (the shell spawned claude/codex with exported POOL_IPC_DIR)
+    for child_pid in $(pgrep -P "$pane_pid" 2>/dev/null); do
+        if [[ -f "/proc/$child_pid/environ" ]]; then
+            ipc_dir=$(tr '\0' '\n' < "/proc/$child_pid/environ" 2>/dev/null | grep '^POOL_IPC_DIR=' | cut -d= -f2- | head -1 || echo "")
+            if [[ -n "$ipc_dir" && -d "$ipc_dir" ]]; then
+                echo "$ipc_dir"
+                return
+            fi
+        fi
+    done
+
+    # Fallback: check pane shell itself
+    if [[ -f "/proc/$pane_pid/environ" ]]; then
+        ipc_dir=$(tr '\0' '\n' < "/proc/$pane_pid/environ" 2>/dev/null | grep '^POOL_IPC_DIR=' | cut -d= -f2- | head -1 || echo "")
+        if [[ -n "$ipc_dir" && -d "$ipc_dir" ]]; then
+            echo "$ipc_dir"
+            return
+        fi
+    fi
+
+    echo ""
+}
+
+# Colorize status
+color_status() {
+    local status="$1"
+    case "$status" in
+        CC)      echo -e "${GREEN}CC${NC}" ;;
+        CX)      echo -e "${CYAN}CX${NC}" ;;
+        IDLE)    echo -e "${YELLOW}IDLE${NC}" ;;
+        OFF)     echo -e "${RED}OFF${NC}" ;;
+        *)       echo -e "${BLUE}$status${NC}" ;;
+    esac
+}
+
+# Resolve registry path for given session+ipc_dir.
+# Prefer per-pool file pool-${name}.json (derived from session "pool-${name}"),
+# fallback to legacy pool.json.
+resolve_registry() {
+    local ipc_dir="$1"
+    local session="$2"
+    local pool_name=""
+    [[ "$session" == pool-* ]] && pool_name="${session#pool-}"
+    if [[ -n "$pool_name" && -f "$ipc_dir/pool-${pool_name}.json" ]]; then
+        echo "$ipc_dir/pool-${pool_name}.json"
+    elif [[ -f "$ipc_dir/pool.json" ]]; then
+        echo "$ipc_dir/pool.json"
+    else
+        echo ""
+    fi
+}
+
+# Read agents from registry
+read_agents_from_registry() {
+    local ipc_dir="$1"
+    local session="${2:-}"
+    local reg
+    reg=$(resolve_registry "$ipc_dir" "$session")
+    if [[ -n "$reg" ]] && command -v jq &>/dev/null; then
+        jq -r '.agents[] | "\(.id):\(.type):\(.pane)"' "$reg" 2>/dev/null || echo ""
+    else
+        echo ""
+    fi
+}
+
+# Collect pool data
+declare -a POOLS=()
+declare -A POOL_DATA=()
+
+while IFS= read -r session; do
+    [[ -z "$session" ]] && continue
+
+    # Extract pool name
+    local_name="${session#pool-}"
+    if [[ "$session" == "pool" ]]; then
+        local_name="(default)"
+    fi
+
+    # Apply filter
+    if [[ -n "$FILTER" && "$local_name" != "$FILTER" && "$session" != "$FILTER" && "$session" != "pool-$FILTER" ]]; then
+        continue
+    fi
+
+    POOLS+=("$session")
+
+    # Find IPC directory
+    ipc_dir=$(find_ipc_dir "$session")
+
+    # Read agents from registry or fall back to CC/CX
+    agents_info=""
+    if [[ -n "$ipc_dir" ]]; then
+        agents_info=$(read_agents_from_registry "$ipc_dir" "$session")
+    fi
+
+    # Build agent status string
+    agent_summary=""
+    total_unread=0
+
+    if [[ -n "$agents_info" ]]; then
+        # Dynamic agents from pool.json
+        while IFS= read -r agent_line; do
+            [[ -z "$agent_line" ]] && continue
+            a_id="${agent_line%%:*}"
+            rest="${agent_line#*:}"
+            a_type="${rest%%:*}"
+            a_pane="${rest#*:}"
+            a_status=$(agent_status "$a_pane" 2>/dev/null || echo "OFF")
+            a_unread=0
+            if [[ -n "$ipc_dir" ]]; then
+                a_unread=$(count_unread "$ipc_dir/inbox-${a_id}.jsonl")
+            fi
+            total_unread=$((total_unread + a_unread))
+            agent_summary+="${a_id}:${a_status}:${a_unread};"
+        done <<< "$agents_info"
+    else
+        # Legacy fallback: assume CC in pane 1, CX in pane 2
+        cc_status=$(agent_status "$session:1.1" 2>/dev/null || echo "OFF")
+        cx_status=$(agent_status "$session:1.2" 2>/dev/null || echo "OFF")
+        pane_count=$(tmux list-panes -t "$session:1" 2>/dev/null | wc -l | tr -d ' ')
+        [[ "$pane_count" -lt 2 ]] && cx_status="OFF"
+
+        cc_unread=0; cx_unread=0
+        if [[ -n "$ipc_dir" ]]; then
+            cc_unread=$(count_unread "$ipc_dir/inbox-CC.jsonl")
+            cx_unread=$(count_unread "$ipc_dir/inbox-CX.jsonl")
+        fi
+        total_unread=$((cc_unread + cx_unread))
+        agent_summary="CC:${cc_status}:${cc_unread};CX:${cx_status}:${cx_unread};"
+    fi
+
+    last_act="-"
+    total_msgs="0"
+    if [[ -n "$ipc_dir" ]]; then
+        last_act=$(last_activity "$ipc_dir/admin-chat.log")
+        total_msgs=$(msg_count "$ipc_dir/admin-chat.log")
+    fi
+
+    POOL_DATA["${session}_name"]="$local_name"
+    POOL_DATA["${session}_agents"]="$agent_summary"
+    POOL_DATA["${session}_unread"]="$total_unread"
+    POOL_DATA["${session}_last"]="$last_act"
+    POOL_DATA["${session}_msgs"]="$total_msgs"
+    POOL_DATA["${session}_ipc"]="$ipc_dir"
+
+done < <(tmux ls -F '#{session_name}' 2>/dev/null | grep '^pool' | sort)
+
+if [[ ${#POOLS[@]} -eq 0 ]]; then
+    if [[ -n "$FILTER" ]]; then
+        echo "Pool '$FILTER' nenalezen."
+    else
+        echo "Zadne pool sessions nebezi."
+    fi
+    echo "Spust: pool-auto-start /cesta/k/projektu --name nazev"
+    exit 1
+fi
+
+# Format agent summary for display
+format_agents_short() {
+    local summary="$1"
+    local result=""
+    IFS=';' read -ra parts <<< "$summary"
+    for part in "${parts[@]}"; do
+        [[ -z "$part" ]] && continue
+        IFS=':' read -r a_id a_status a_unread <<< "$part"
+        local colored
+        colored=$(color_status "$a_status")
+        if [[ -n "$result" ]]; then result+=", "; fi
+        result+="${a_id}=$(echo -e "$colored")"
+        [[ "$a_unread" -gt 0 ]] && result+="(${a_unread})"
+    done
+    echo "$result"
+}
+
+# JSON output mode
+if [[ "$MODE" == "json" ]]; then
+    echo "["
+    first=true
+    for session in "${POOLS[@]}"; do
+        if $first; then first=false; else echo ","; fi
+
+        # Build agents array
+        agents_json="["
+        afirst=true
+        IFS=';' read -ra parts <<< "${POOL_DATA["${session}_agents"]}"
+        for part in "${parts[@]}"; do
+            [[ -z "$part" ]] && continue
+            IFS=':' read -r a_id a_status a_unread <<< "$part"
+            if $afirst; then afirst=false; else agents_json+=","; fi
+            agents_json+="{\"id\":\"$a_id\",\"status\":\"$a_status\",\"unread\":$a_unread}"
+        done
+        agents_json+="]"
+
+        printf '  {"session":"%s","pool":"%s","agents":%s,"total_unread":%s,"total_msgs":%s,"last_activity":"%s","ipc_dir":"%s"}' \
+            "$session" \
+            "${POOL_DATA["${session}_name"]}" \
+            "$agents_json" \
+            "${POOL_DATA["${session}_unread"]}" \
+            "${POOL_DATA["${session}_msgs"]}" \
+            "${POOL_DATA["${session}_last"]}" \
+            "${POOL_DATA["${session}_ipc"]}"
+    done
+    echo ""
+    echo "]"
+    exit 0
+fi
+
+# Table output mode
+if [[ -n "$FILTER" && ${#POOLS[@]} -eq 1 ]]; then
+    # Detail view for single pool
+    session="${POOLS[0]}"
+    name="${POOL_DATA["${session}_name"]}"
+
+    echo -e "${BOLD}Pool: ${CYAN}$name${NC} ${DIM}($session)${NC}"
+    echo ""
+
+    echo -e "${BOLD}Agents:${NC}"
+    IFS=';' read -ra parts <<< "${POOL_DATA["${session}_agents"]}"
+    for part in "${parts[@]}"; do
+        [[ -z "$part" ]] && continue
+        IFS=':' read -r a_id a_status a_unread <<< "$part"
+        printf "  %-14s $(color_status "$a_status")  unread: %s\n" "$a_id" "$a_unread"
+    done
+    echo ""
+
+    echo -e "  Messages: ${POOL_DATA["${session}_msgs"]} total"
+    echo -e "  Last:     ${POOL_DATA["${session}_last"]}"
+
+    ipc_dir="${POOL_DATA["${session}_ipc"]}"
+    if [[ -n "$ipc_dir" ]]; then
+        echo -e "  IPC dir:  $ipc_dir"
+        # Show registry agents if available (per-pool file preferred)
+        reg=$(resolve_registry "$ipc_dir" "$session")
+        if [[ -n "$reg" ]] && command -v jq &>/dev/null; then
+            echo ""
+            echo -e "${BOLD}Registry ($(basename "$reg")):${NC}"
+            jq -r '.agents[] | "  \(.id) (\(.type)) → \(.pane)"' "$reg" 2>/dev/null
+        fi
+    fi
+
+    echo ""
+
+    # Show pane details
+    echo -e "${BOLD}Panes:${NC}"
+    tmux list-panes -t "$session:1" -F '  #{pane_index}: #{pane_current_command} (PID #{pane_pid})' 2>/dev/null || echo "  No panes"
+    echo ""
+
+    # Last 5 messages
+    if [[ -n "$ipc_dir" && -f "$ipc_dir/admin-chat.log" && -s "$ipc_dir/admin-chat.log" ]]; then
+        echo -e "${BOLD}Last 5 messages:${NC}"
+        tail -5 "$ipc_dir/admin-chat.log" | sed 's/^/  /'
+    fi
+else
+    # Table view for all pools
+    echo -e "${BOLD}POOL             SESSION            AGENTS                          UNREAD   MSGS   LAST${NC}"
+    echo    "───────────────  ─────────────────  ──────────────────────────────  ──────   ─────  ────────"
+
+    for session in "${POOLS[@]}"; do
+        name="${POOL_DATA["${session}_name"]}"
+        agents="${POOL_DATA["${session}_agents"]}"
+        total_unread="${POOL_DATA["${session}_unread"]}"
+        msgs="${POOL_DATA["${session}_msgs"]}"
+        last="${POOL_DATA["${session}_last"]}"
+
+        # Format agents column
+        agents_str=$(format_agents_short "$agents")
+
+        # Print row
+        printf "%-16s %-18s " "$name" "$session"
+        printf "%-30b " "$agents_str"
+
+        # Unread with color
+        if [[ "$total_unread" -gt 0 ]]; then
+            printf "${YELLOW}%-8s${NC} " "$total_unread"
+        else
+            printf "%-8s " "$total_unread"
+        fi
+
+        printf "%-6s %s\n" "$msgs" "$last"
+    done
+
+    echo ""
+    echo -e "${DIM}Detail: pool-status <pool-name>  |  JSON: pool-status --json${NC}"
+fi

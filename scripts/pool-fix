@@ -42,10 +42,15 @@ while IFS= read -r session; do
         continue
     fi
 
-    # Check pool.json
-    reg="$ipc_dir/pool.json"
-    if [[ ! -f "$reg" ]]; then
-        echo -e "${YELLOW}[FIX]${NC} $session: creating missing pool.json"
+    # Per-pool registry must exist for this session. Legacy pool.json belongs
+    # to whichever pool wrote last and may not match this session.
+    target_reg="$ipc_dir/pool.json"
+    [[ "$pool_name" != "(default)" ]] && target_reg="$ipc_dir/pool-${pool_name}.json"
+    reg=""
+    [[ -f "$target_reg" ]] && reg="$target_reg"
+    if [[ -z "$reg" ]]; then
+        reg="$target_reg"
+        echo -e "${YELLOW}[FIX]${NC} $session: creating missing $(basename "$reg")"
         if ! $DRY_RUN; then
             panes=($(tmux list-panes -t "$session:1" -F '#{pane_index}' 2>/dev/null))
             ts=$(TZ='Europe/Prague' date -Iseconds)
@@ -72,20 +77,21 @@ while IFS= read -r session; do
             ((fixed++)) || true
         fi
     else
-        # Validate pane references in existing pool.json
+        # Validate pane references in existing registry
+        rname=$(basename "$reg")
         if command -v jq &>/dev/null; then
             valid=true
             while IFS= read -r pane_ref; do
                 if ! tmux display-message -t "$pane_ref" -p '#{pane_pid}' &>/dev/null; then
-                    echo -e "${YELLOW}[FIX]${NC} $session: stale pane ref $pane_ref in pool.json"
+                    echo -e "${YELLOW}[FIX]${NC} $session: stale pane ref $pane_ref in $rname"
                     valid=false
                 fi
             done < <(jq -r '.agents[].pane' "$reg" 2>/dev/null)
             if $valid; then
-                echo -e "${GREEN}[OK]${NC} $session: pool.json valid ($ipc_dir)"
+                echo -e "${GREEN}[OK]${NC} $session: $rname valid ($ipc_dir)"
             fi
         else
-            echo -e "${GREEN}[OK]${NC} $session: pool.json exists (install jq for validation)"
+            echo -e "${GREEN}[OK]${NC} $session: $rname exists (install jq for validation)"
         fi
     fi
 

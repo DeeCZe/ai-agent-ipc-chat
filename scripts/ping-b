@@ -1,101 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ping-b — Send message to CX (Codex) with auto-detection
+# ping-b — Send message to CX (backwards-compatible wrapper for ipc-ping)
 # Usage: ping-b "message"
-#        ping-b --check  (just check if CX is running)
+#        ping-b --check
 
-PANE_TARGET="${AGENT_B_PANE:-pool:1.2}"
-FROM="${POOL_ADMIN_ID:-CC}"
-TYPE="${IPC_TYPE:-message}"
-
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
-
-# Check if CX is running
-check_cx() {
-    if ! tmux has-session -t pool 2>/dev/null; then
-        echo "not_running"
-        return
-    fi
-
-    local pane_exists
-    pane_exists=$(tmux list-panes -t "$PANE_TARGET" 2>/dev/null | head -1 || echo "")
-
-    if [[ -z "$pane_exists" ]]; then
-        echo "not_running"
-        return
-    fi
-
-    local current_cmd
-    current_cmd=$(tmux list-panes -t "$PANE_TARGET" -F '#{pane_current_command}' 2>/dev/null || echo "")
-
-    # Accept any running process — agent can be claude, codex, node, etc.
-    if [[ -n "$current_cmd" && "$current_cmd" != "bash" && "$current_cmd" != "zsh" ]]; then
-        echo "running"
-    elif [[ "$current_cmd" == "bash" || "$current_cmd" == "zsh" ]]; then
-        echo "found_other:$current_cmd"
-    else
-        echo "not_running"
-    fi
-}
-
-# Just check mode
 if [[ "${1:-}" == "--check" ]]; then
-    check_cx
-    exit 0
+    exec ipc-ping CX --check
 fi
 
-# Help mode
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" || $# -lt 1 ]]; then
     echo "Usage: ping-b \"message for CX\""
-    echo "       ping-b --check     (check if CX is running)"
+    echo "       ping-b --check"
+    echo ""
+    echo "Wrapper for: ipc-ping CX \"message\""
     exit 0
 fi
 
-msg="$*"
-msg="${msg//$'\n'/ }"
-msg="${msg//$'\r'/ }"
-
-# Check if CX is running
-cx_status=$(check_cx)
-
-if [[ "$cx_status" == "not_running" ]]; then
-    echo -e "${YELLOW}[WARN]${NC} CX (Codex) neni aktivni v poolu!"
-    echo "       Nejdriv spust pool: pool-auto-start"
-    exit 1
-fi
-
-if [[ "$cx_status" == found_other:* ]]; then
-    other_cmd=${cx_status#found_other:}
-    echo -e "${YELLOW}[WARN]${NC} V pane $PANE_TARGET bezi '$other_cmd' misto 'codex'"
-    echo "       Zprava bude odeslana, ale CX ji mozna neprijme."
-    echo ""
-fi
-
-# Send via JSONL ipc-send
-if command -v ipc-send &>/dev/null; then
-    ipc-send "$FROM" CX "$TYPE" "$msg"
-    echo -e "${GREEN}[OK]${NC} Zprava ulozena do inbox-CX.jsonl"
-else
-    echo -e "${RED}[ERR]${NC} ipc-send nenalezen!"
-    exit 1
-fi
-
-# Nudge via tmux
-if tmux list-panes -t "$PANE_TARGET" >/dev/null 2>&1; then
-    echo -e "${GREEN}[OK]${NC} Posilam notifikaci do pane $PANE_TARGET..."
-
-    # Send notification text
-    tmux send-keys -t "$PANE_TARGET" -l "Mas novou zpravu od CC. Spust: ipc-read CX" 2>/dev/null || true
-    sleep 0.3
-    tmux send-keys -t "$PANE_TARGET" Enter 2>/dev/null || true
-
-    echo -e "${GREEN}[OK]${NC} CX byl notifikovan."
-fi
-
-echo ""
-echo "Zprava: $msg"
+exec ipc-ping CX "$@"
