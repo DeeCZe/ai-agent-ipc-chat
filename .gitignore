@@ -1,0 +1,21 @@
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# IPC runtime data (per-pool, regenerated)
+ipc/
+.lock
+
+# Auto-generated empty CLAUDE.md stubs from claude-mem
+docs/CLAUDE.md
+docs/superpowers/
+node/CLAUDE.md
+node/lib/CLAUDE.md
+node/test/CLAUDE.md
+openclaw/CLAUDE.md
+scripts/CLAUDE.md
+
+# Editor/OS
+.DS_Store
+*.swp
