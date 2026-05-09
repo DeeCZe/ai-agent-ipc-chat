@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# pool-auto-start — Start pool with automatic CC-CX handshake
-# Usage: pool-auto-start [project-dir] [--name pool-name]
+# pool-auto-start — Start pool with automatic agent handshake
+# Usage: pool-auto-start [project-dir] [--name pool-name] [--agents "id:type,id:type"]
+#
+# Examples:
+#   pool-auto-start /path/to/project --name mypool
+#   pool-auto-start . --agents "architect:claude,reviewer:codex"
+#   pool-auto-start . --agents "CC:claude,CX:claude"  (two Claude agents)
 
 # Parse arguments
 POOL_NAME=""
 PROJECT_DIR=""
+AGENTS_SPEC=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -14,9 +20,21 @@ while [[ $# -gt 0 ]]; do
             POOL_NAME="$2"
             shift 2
             ;;
+        --agents)
+            AGENTS_SPEC="$2"
+            shift 2
+            ;;
         -h|--help)
-            echo "Usage: pool-auto-start [project-dir] [--name pool-name]"
-            echo "       pool-auto-start /path/to/project --name mypool"
+            echo "Usage: pool-auto-start [project-dir] [--name pool-name] [--agents \"id:type,...\"]"
+            echo ""
+            echo "  --name    Pool name (default: basename of project dir)"
+            echo "  --agents  Agent config: \"id:type,id:type\" (default: CC:claude,CX:codex)"
+            echo ""
+            echo "Agent types: claude, codex"
+            echo ""
+            echo "Examples:"
+            echo "  pool-auto-start /root/projekty/myapp --name myapp"
+            echo "  pool-auto-start . --agents \"architect:claude,implementor:codex,reviewer:claude\""
             exit 0
             ;;
         *)
@@ -26,6 +44,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Default agents: CC (claude) + CX (codex)
+[[ -z "$AGENTS_SPEC" ]] && AGENTS_SPEC="CC:claude,CX:codex"
+
 PROJECT_DIR="${PROJECT_DIR:-$(pwd)}"
 
 # Derive pool name from project dir if not provided
@@ -34,6 +55,22 @@ if [[ -z "$POOL_NAME" ]]; then
 fi
 
 SESSION="pool-${POOL_NAME}"
+
+# Multi-pool isolation: if another pool already lives in the default IPC dir,
+# auto-switch to a per-pool subdirectory to prevent shared inbox-CC/inbox-CX.
+# User-provided POOL_IPC_DIR always wins (explicit override).
+if [[ -z "${POOL_IPC_DIR:-}" ]]; then
+    PARENT_IPC="$PROJECT_DIR/ipc"
+    if [[ -d "$PARENT_IPC" ]]; then
+        OTHER_POOLS=$(find "$PARENT_IPC" -maxdepth 1 -name 'pool-*.json' ! -name "pool-${POOL_NAME}.json" 2>/dev/null | head -1)
+        if [[ -n "$OTHER_POOLS" ]]; then
+            echo "[WARN] Jiny pool uz pouziva $PARENT_IPC (registry: $(basename "$OTHER_POOLS"))." >&2
+            echo "[INFO] Aktivuji izolaci: POOL_IPC_DIR=$PARENT_IPC/$POOL_NAME" >&2
+            export POOL_IPC_DIR="$PARENT_IPC/$POOL_NAME"
+        fi
+    fi
+fi
+
 IPC_DIR="${POOL_IPC_DIR:-$PROJECT_DIR/ipc}"
 
 # Colors for output
@@ -62,21 +99,43 @@ if [[ ! -d "$PROJECT_DIR" ]]; then
     exit 1
 fi
 
+# Parse agent spec into arrays
+IFS=',' read -ra AGENT_SPECS <<< "$AGENTS_SPEC"
+declare -a AGENT_IDS=()
+declare -a AGENT_TYPES=()
+
+for spec in "${AGENT_SPECS[@]}"; do
+    spec=$(echo "$spec" | xargs)  # trim whitespace
+    id="${spec%%:*}"
+    type="${spec#*:}"
+    [[ "$id" == "$type" ]] && type="claude"  # no colon = default claude
+    AGENT_IDS+=("$id")
+    AGENT_TYPES+=("$type")
+done
+
+AGENT_COUNT=${#AGENT_IDS[@]}
+if [[ "$AGENT_COUNT" -lt 1 ]]; then
+    log_error "Zadny agent neni definovan!"
+    exit 1
+fi
+
 # Auto-create IPC dir if not exists
 if [[ ! -d "$IPC_DIR" ]]; then
     log_info "Vytvarim IPC adresar: $IPC_DIR"
     mkdir -p "$IPC_DIR/archive" "$IPC_DIR/logs"
-    touch "$IPC_DIR/admin-chat.log" "$IPC_DIR/inbox-CC.jsonl" "$IPC_DIR/inbox-CX.jsonl" "$IPC_DIR/acks.jsonl"
+    touch "$IPC_DIR/admin-chat.log" "$IPC_DIR/acks.jsonl"
 fi
 
-log_info "Spoustim $SESSION s automatickou komunikaci CC <-> CX..."
+# Create inbox for each agent
+for id in "${AGENT_IDS[@]}"; do
+    touch "$IPC_DIR/inbox-${id}.jsonl"
+done
+
+log_info "Spoustim $SESSION s $AGENT_COUNT agenty..."
+for i in "${!AGENT_IDS[@]}"; do
+    log_info "  Agent $((i+1)): ${AGENT_IDS[$i]} (${AGENT_TYPES[$i]})"
+done
 echo ""
-
-# Check if pool-start exists
-if ! command -v pool-start &>/dev/null; then
-    log_error "pool-start nenalezen. Je ~/bin/ v PATH?"
-    exit 1
-fi
 
 # Kill existing session if running
 if tmux has-session -t "$SESSION" 2>/dev/null; then
@@ -85,122 +144,170 @@ if tmux has-session -t "$SESSION" 2>/dev/null; then
     sleep 2
 fi
 
-# Create new pool session (non-interactive for automation)
+# Create new pool session with first pane
 log_info "Vytvarim tmux session: $SESSION"
 tmux new-session -d -s "$SESSION" -n admin -e CLAUDECODE=
-tmux split-window -h -t "$SESSION:admin"
+
+# Create additional panes (first pane already exists)
+for ((i=1; i<AGENT_COUNT; i++)); do
+    tmux split-window -h -t "$SESSION:admin"
+done
+
+# Even out pane layout if more than 2
+if [[ "$AGENT_COUNT" -gt 2 ]]; then
+    tmux select-layout -t "$SESSION:admin" tiled
+fi
 sleep 1
 
-# Directories for agents
-CLAUDE_DIR="$PROJECT_DIR"
-CODEX_DIR="$PROJECT_DIR"
+# Get pane indices
+PANE_INDICES=($(tmux list-panes -t "$SESSION:admin" -F '#{pane_index}' 2>/dev/null))
 
-log_info "CC spustim v: $CLAUDE_DIR"
-log_info "CX spustim v: $CODEX_DIR"
-echo ""
+# Write per-pool registry: pool-${POOL_NAME}.json (multi-pool safe; multiple
+# pools can share IPC_DIR without overwriting each other's registry).
+REGISTRY="$IPC_DIR/pool-${POOL_NAME}.json"
+TS=$(TZ='Europe/Prague' date -Iseconds)
+{
+    printf '{\n'
+    printf '  "pool": "%s",\n' "$POOL_NAME"
+    printf '  "session": "%s",\n' "$SESSION"
+    printf '  "project_dir": "%s",\n' "$PROJECT_DIR"
+    printf '  "created": "%s",\n' "$TS"
+    printf '  "agents": [\n'
+    for i in "${!AGENT_IDS[@]}"; do
+        local_id="${AGENT_IDS[$i]}"
+        local_type="${AGENT_TYPES[$i]}"
+        pane_idx="${PANE_INDICES[$i]:-$((i+1))}"
+        pane_ref="$SESSION:1.${pane_idx}"
+        comma=","
+        [[ $i -eq $((AGENT_COUNT - 1)) ]] && comma=""
+        printf '    {"id": "%s", "type": "%s", "pane": "%s"}%s\n' "$local_id" "$local_type" "$pane_ref" "$comma"
+    done
+    printf '  ]\n'
+    printf '}\n'
+} > "$REGISTRY"
+log_ok "Pool registry zapsan: $REGISTRY"
 
-# Start CC in left pane ($SESSION:1.1)
-log_info "Startuji CC (Claude Code) v pane $SESSION:1.1..."
-tmux send-keys -t "$SESSION:1.1" "cd $CLAUDE_DIR && export POOL_IPC_DIR=$IPC_DIR && export POOL_ADMIN_ID=CC && export AGENT_A_PANE=$SESSION:1.1 && export AGENT_B_PANE=$SESSION:1.2 && claude --dangerously-skip-permissions" Enter
+# Legacy compat: keep pool.json mirroring most-recent pool in this IPC_DIR
+# (only if no other pools share this IPC_DIR — avoids stomping multi-pool setups).
+OTHER_REGS=$(find "$IPC_DIR" -maxdepth 1 -name 'pool-*.json' ! -name "pool-${POOL_NAME}.json" 2>/dev/null | head -1)
+if [[ -z "$OTHER_REGS" ]]; then
+    cp -f "$REGISTRY" "$IPC_DIR/pool.json" 2>/dev/null || true
+fi
 
-# Wait for CC to initialize
-log_info "Cekam na inicializaci CC (10s)..."
-sleep 10
+# Start each agent in its pane
+for i in "${!AGENT_IDS[@]}"; do
+    local_id="${AGENT_IDS[$i]}"
+    local_type="${AGENT_TYPES[$i]}"
+    pane_idx="${PANE_INDICES[$i]:-$((i+1))}"
+    pane_ref="$SESSION:1.${pane_idx}"
 
-# Start CX in right pane ($SESSION:1.2)
-log_info "Startuji CX (Codex) v pane $SESSION:1.2..."
-tmux send-keys -t "$SESSION:1.2" "cd $CODEX_DIR && export POOL_IPC_DIR=$IPC_DIR && export POOL_ADMIN_ID=CX && export AGENT_A_PANE=$SESSION:1.1 && export AGENT_B_PANE=$SESSION:1.2 && codex --yolo" Enter
+    # Determine launch command
+    case "$local_type" in
+        claude)
+            launch_cmd="claude --dangerously-skip-permissions"
+            ;;
+        codex)
+            launch_cmd="codex --yolo"
+            ;;
+        *)
+            launch_cmd="$local_type"
+            ;;
+    esac
 
-# Wait for CX to initialize
-log_info "Cekam na inicializaci CX (15s)..."
-sleep 15
+    # Build env exports
+    env_exports="export POOL_NAME=$POOL_NAME"
+    env_exports+=" && export POOL_AGENT_ID=$local_id"
+    env_exports+=" && export POOL_IPC_DIR=$IPC_DIR"
+    env_exports+=" && export POOL_ADMIN_ID=$local_id"
 
-# Verify both panes are running
+    # Legacy compat: set AGENT_A_PANE/AGENT_B_PANE for first two agents
+    if [[ $i -eq 0 ]]; then
+        env_exports+=" && export AGENT_A_PANE=$pane_ref"
+        [[ ${#PANE_INDICES[@]} -gt 1 ]] && env_exports+=" && export AGENT_B_PANE=$SESSION:1.${PANE_INDICES[1]}"
+    elif [[ $i -eq 1 ]]; then
+        env_exports+=" && export AGENT_A_PANE=$SESSION:1.${PANE_INDICES[0]}"
+        env_exports+=" && export AGENT_B_PANE=$pane_ref"
+    fi
+
+    log_info "Startuji ${local_id} (${local_type}) v pane $pane_ref..."
+    tmux send-keys -t "$pane_ref" "cd $PROJECT_DIR && $env_exports && $launch_cmd" Enter
+
+    # Wait for agent to initialize
+    wait_time=10
+    [[ "$local_type" == "codex" ]] && wait_time=15
+    log_info "Cekam na inicializaci ${local_id} (${wait_time}s)..."
+    sleep "$wait_time"
+done
+
+# Verify all agents
 echo ""
 log_info "Kontroluji stav agentu..."
 
-PANE_INFO=$(tmux list-panes -t "$SESSION:admin" -F '#{pane_index}:#{pane_pid}:#{pane_current_command}' 2>/dev/null || echo "")
+for i in "${!AGENT_IDS[@]}"; do
+    local_id="${AGENT_IDS[$i]}"
+    pane_idx="${PANE_INDICES[$i]:-$((i+1))}"
+    pane_ref="$SESSION:1.${pane_idx}"
 
-if [[ -z "$PANE_INFO" ]]; then
-    log_error "Nepodarilo se ziskat info o panech!"
-    exit 1
-fi
+    pane_cmd=$(tmux display-message -t "$pane_ref" -p '#{pane_current_command}' 2>/dev/null || echo "unknown")
+    pane_pid=$(tmux display-message -t "$pane_ref" -p '#{pane_pid}' 2>/dev/null || echo "?")
 
-# Check pane 1.1 (CC)
-if echo "$PANE_INFO" | grep -q "^1:"; then
-    CC_PID=$(echo "$PANE_INFO" | grep "^1:" | cut -d: -f2)
-    CC_CMD=$(echo "$PANE_INFO" | grep "^1:" | cut -d: -f3)
-
-    if kill -0 "$CC_PID" 2>/dev/null; then
-        log_ok "CC bezi (PID: $CC_PID, cmd: $CC_CMD)"
+    if [[ "$pane_cmd" != "bash" && "$pane_cmd" != "zsh" && "$pane_cmd" != "sh" && -n "$pane_cmd" ]]; then
+        log_ok "${local_id} bezi (cmd: $pane_cmd, PID: $pane_pid)"
     else
-        log_warn "CC proces nebyl nalezen, ale pane existuje"
+        log_warn "${local_id} mozna jeste startuje (cmd: $pane_cmd)"
     fi
-else
-    log_error "Pane 1.1 (CC) neexistuje!"
-fi
-
-# Check pane 1.2 (CX)
-if echo "$PANE_INFO" | grep -q "^2:"; then
-    CX_PID=$(echo "$PANE_INFO" | grep "^2:" | cut -d: -f2)
-    CX_CMD=$(echo "$PANE_INFO" | grep "^2:" | cut -d: -f3)
-
-    if kill -0 "$CX_PID" 2>/dev/null; then
-        log_ok "CX bezi (PID: $CX_PID, cmd: $CX_CMD)"
-    else
-        log_warn "CX proces nebyl nalezen, ale pane existuje"
-    fi
-else
-    log_error "Pane 1.2 (CX) neexistuje!"
-fi
+done
 
 echo ""
-log_info "Inicializuji automaticke spojeni CC <-> CX..."
-sleep 3
+log_info "Odesílam handshake..."
+sleep 2
 
-# Send auto-greeting from CC to CX
-HANDSHAKE_MSG="Ahoj CX! Jsem CC (Claude Code). Byl jsem prave spusten v poolu spolu s tebou. Jsem pripraven spolupracovat na ukolech. Pokud mas neco k reseni, napis mi pres ping-a."
+# Send handshake from first agent to all others
+FIRST_ID="${AGENT_IDS[0]}"
+OTHER_IDS=("${AGENT_IDS[@]:1}")
+OTHER_NAMES=$(IFS=','; echo "${OTHER_IDS[*]}")
 
-log_info "Posilam uvodni zpravu z CC do CX..."
-if command -v ping-b &>/dev/null; then
-    # Use POOL_ADMIN_ID=CC to send as CC
-    POOL_IPC_DIR="$IPC_DIR" POOL_ADMIN_ID="CC" AGENT_B_PANE="$SESSION:1.2" ping-b "$HANDSHAKE_MSG"
-    log_ok "Handshake odeslan!"
-else
-    log_warn "ping-b nenalezen, rucne spust: ping-b \"zprava\""
-fi
+HANDSHAKE_MSG="Ahoj! Jsem ${FIRST_ID}. Pool '$POOL_NAME' byl prave spusten s agenty: $(IFS=', '; echo "${AGENT_IDS[*]}"). Jsem pripraven spolupracovat. Poslete mi zpravu pres: ipc-ping ${FIRST_ID} \"zprava\""
 
-# Also send via admin chat for record
+for target_id in "${OTHER_IDS[@]}"; do
+    if command -v ipc-ping &>/dev/null; then
+        POOL_NAME="$POOL_NAME" POOL_IPC_DIR="$IPC_DIR" POOL_AGENT_ID="$FIRST_ID" POOL_ADMIN_ID="$FIRST_ID" \
+            ipc-ping "$target_id" "$HANDSHAKE_MSG" >/dev/null 2>&1 || true
+        log_ok "Handshake → $target_id"
+    fi
+done
+
+# Admin chat record
 if command -v pool-msg &>/dev/null; then
-    pool-msg ALL "[system] $SESSION spusten - CC a CX jsou aktivni a propojeni" --from SYSTEM --priority high >/dev/null 2>&1 || true
+    POOL_NAME="$POOL_NAME" pool-msg ALL "[system] $SESSION spusten — agenti: $(IFS=', '; echo "${AGENT_IDS[*]}")" --from SYSTEM --priority high >/dev/null 2>&1 || true
 fi
 
 echo ""
 echo "========================================="
-log_ok "POOL JE PRIPRAVEN A AUTOMATICKY PROPOJEN!"
+log_ok "POOL JE PRIPRAVEN!"
 echo "========================================="
 echo ""
-echo "Agenti komunikuji:"
-echo "  CC (Claude) v $SESSION:1.1 - $CLAUDE_DIR"
-echo "  CX (Codex)  v $SESSION:1.2 - $CODEX_DIR"
+echo "Agenti:"
+for i in "${!AGENT_IDS[@]}"; do
+    pane_idx="${PANE_INDICES[$i]:-$((i+1))}"
+    echo "  ${AGENT_IDS[$i]} (${AGENT_TYPES[$i]}) v $SESSION:1.${pane_idx}"
+done
 echo ""
-echo "Pripojeni k poolu:"
+echo "Pripojeni:"
 echo "  tmux attach -t $SESSION"
 echo ""
-echo "Nebo sleduj chat:"
-echo "  pool-watch"
+echo "Zpravy:"
+echo "  ipc-ping <agent-id> \"zprava\"      (generic)"
+echo "  ping-a / ping-b                    (legacy CC/CX)"
 echo ""
-echo "Pro rucni zpravu CC -> CX:"
-echo "  ping-b \"tvoje zprava\""
-echo ""
-echo "Pro rucni zpravu CX -> CC:"
-echo "  ping-a \"tvoje zprava\""
+echo "Status:"
+echo "  pool-status $POOL_NAME"
 echo ""
 
 # Ask if user wants to attach now
-echo -n "Chces se pripojit k poolu ted? [Y/n]: "
+echo -n "Pripojit se k poolu? [Y/n]: "
 read -r ATTACH_CHOICE
 if [[ ! "${ATTACH_CHOICE:-y}" =~ ^[Nn]$ ]]; then
-    log_info "Pripojuji se k poolu..."
+    log_info "Pripojuji se..."
     tmux attach -t "$SESSION"
 fi

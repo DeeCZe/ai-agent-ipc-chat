@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Environment variables template
 - IPC directory structure requirements
 
+### Fixed
+- **pool-auto-start multi-pool isolation** — when a second pool starts in the same project directory, the script auto-detects existing `pool-*.json` registries in `$PROJECT_DIR/ipc/` and switches the new pool to an isolated subdirectory `$PROJECT_DIR/ipc/$POOL_NAME/`. Prevents shared `inbox-CC.jsonl` / `inbox-CX.jsonl` collisions between pools using default agent IDs. Explicit `POOL_IPC_DIR` env var still wins.
+
 ## [2.1.0] - 2026-04-10
 
 ### Added
