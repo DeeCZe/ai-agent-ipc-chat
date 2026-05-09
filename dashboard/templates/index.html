@@ -987,6 +987,12 @@ body {
   font-family: var(--mono);
 }
 
+/* ============= DRAG-DROP LAYOUT (F21) ============= */
+.panel-header[draggable="true"] { cursor: grab; }
+.panel-header[draggable="true"]:active { cursor: grabbing; }
+.panel.drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.panel.drag-source { opacity: 0.5; }
+
 /* ============= AUTONOMY SLIDER (F20) ============= */
 .autonomy-select {
   background: var(--surface);
@@ -1800,6 +1806,9 @@ function applyLayout() {
       break;
   }
 
+  applyLayoutOrder();
+  bindLayoutDragDrop();
+
   // Fit terminals after layout change
   requestAnimationFrame(() => {
     Object.values(terminals).forEach(t => {
@@ -1808,6 +1817,83 @@ function applyLayout() {
       }
     });
   });
+}
+
+const PANEL_ORIGINAL_AREA = {
+  'panel-pools': 'pools',
+  'panel-messages': 'messages',
+  'panel-detail': 'detail',
+  'panel-terminal': 'terminal',
+  'panel-terminal1': 'terminal1',
+  'panel-terminal2': 'terminal2',
+  'panel-controls': 'controls',
+};
+
+function layoutOrderKey() { return 'dashboard_layout_order_' + currentLayout; }
+
+function loadLayoutOrder() {
+  try {
+    const raw = localStorage.getItem(layoutOrderKey());
+    return raw ? (JSON.parse(raw) || {}) : {};
+  } catch (e) { return {}; }
+}
+
+function saveLayoutOrder(map) {
+  try { localStorage.setItem(layoutOrderKey(), JSON.stringify(map)); } catch (e) {}
+}
+
+function applyLayoutOrder() {
+  const map = loadLayoutOrder();
+  Object.keys(PANEL_ORIGINAL_AREA).forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.gridArea = map[id] || '';
+  });
+}
+
+let dragSourceId = null;
+function bindLayoutDragDrop() {
+  Object.keys(PANEL_ORIGINAL_AREA).forEach(id => {
+    const panel = document.getElementById(id);
+    if (!panel) return;
+    const header = panel.querySelector('.panel-header');
+    if (!header) return;
+    header.setAttribute('draggable', 'true');
+    header.ondragstart = (e) => {
+      dragSourceId = id;
+      panel.classList.add('drag-source');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', id);
+    };
+    header.ondragend = () => {
+      panel.classList.remove('drag-source');
+      document.querySelectorAll('.panel.drag-over').forEach(p => p.classList.remove('drag-over'));
+    };
+    panel.ondragover = (e) => { e.preventDefault(); panel.classList.add('drag-over'); };
+    panel.ondragleave = () => panel.classList.remove('drag-over');
+    panel.ondrop = (e) => {
+      e.preventDefault();
+      panel.classList.remove('drag-over');
+      const src = dragSourceId;
+      const dst = id;
+      if (!src || src === dst) return;
+      swapPanelAreas(src, dst);
+    };
+  });
+}
+
+function swapPanelAreas(srcId, dstId) {
+  const map = loadLayoutOrder();
+  const srcEl = document.getElementById(srcId);
+  const dstEl = document.getElementById(dstId);
+  if (!srcEl || !dstEl) return;
+  const srcArea = srcEl.style.gridArea || PANEL_ORIGINAL_AREA[srcId];
+  const dstArea = dstEl.style.gridArea || PANEL_ORIGINAL_AREA[dstId];
+  srcEl.style.gridArea = dstArea;
+  dstEl.style.gridArea = srcArea;
+  map[srcId] = dstArea;
+  map[dstId] = srcArea;
+  saveLayoutOrder(map);
 }
 
 // ============================================================
