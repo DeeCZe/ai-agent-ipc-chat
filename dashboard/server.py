@@ -565,13 +565,17 @@ def terminal_ws(ws, session, pane_index):
 
     try:
         prev_content = ""
+        capture_interval = 0.5  # seconds between tmux capture-pane polls
+        last_capture = 0.0
         while True:
-            # Read pane content with ANSI colors
-            content = run_cmd(f"tmux capture-pane -t '{pane_target}' -p -e", timeout=3)
-
-            if content != prev_content:
-                ws.send(json.dumps({"type": "output", "content": content}))
-                prev_content = content
+            now = time.monotonic()
+            if now - last_capture >= capture_interval:
+                # Read pane content with ANSI colors
+                content = run_cmd(f"tmux capture-pane -t '{pane_target}' -p -e", timeout=3)
+                last_capture = now
+                if content != prev_content:
+                    ws.send(json.dumps({"type": "output", "content": content}))
+                    prev_content = content
 
             # Check for client input (non-blocking via timeout)
             try:
