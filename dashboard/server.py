@@ -725,6 +725,70 @@ def api_pool_diagnostics(name):
     return jsonify(out)
 
 
+DASHBOARD_TEMPLATES = [
+    {
+        "key": "review",
+        "label": "Review",
+        "type": "review_request",
+        "body": "Prosim review {target_files}. Hled bugs, security holes, anti-patterns. Vyhodnocuj severity a navrhni fix.",
+    },
+    {
+        "key": "implement",
+        "label": "Implement",
+        "type": "task",
+        "body": "Implementuj {feature}. TDD: napis nejdriv test, pak minimum kodu. Po fixu potvrd vystupem testu.",
+    },
+    {
+        "key": "verify",
+        "label": "Verify",
+        "type": "task",
+        "body": "Spust testy/lint pro {scope}. Posli stdout vystupu vcetne pass/fail counts; necituj jen 'OK' bez evidence.",
+    },
+    {
+        "key": "status",
+        "label": "Status",
+        "type": "question",
+        "body": "Stav prosim: ACK / WORKING / DONE / BLOCKED + ETA + co je hotovo a co zbyva.",
+    },
+]
+
+
+@app.route("/api/templates")
+def api_templates():
+    return jsonify(DASHBOARD_TEMPLATES)
+
+
+@app.route("/api/search/messages")
+def api_search_messages():
+    query = (request.args.get("q") or "").strip()
+    if not query:
+        return jsonify({"error": "Missing q"}), 400
+    pool_filter = (request.args.get("pool") or "").strip()
+    from_filter = (request.args.get("from") or "").strip()
+    try:
+        limit_per_pool = max(1, min(int(request.args.get("limit", 200) or 200), 2000))
+    except ValueError:
+        limit_per_pool = 200
+    needle = query.lower()
+    results = []
+    for p in get_pools():
+        pool_name = p.get("pool", "")
+        if pool_filter and pool_name != pool_filter:
+            continue
+        ipc_dir = p.get("ipc_dir", "")
+        if not ipc_dir:
+            continue
+        for msg in get_messages(ipc_dir, limit=limit_per_pool):
+            if from_filter and msg.get("from") != from_filter:
+                continue
+            text = msg.get("text", "")
+            if needle in text.lower():
+                entry = dict(msg)
+                entry["pool"] = pool_name
+                results.append(entry)
+    return jsonify({"query": query, "results": results})
+
+
 @app.route("/api/pool/<name>/bundle")
 def api_pool_bundle(name):
     pool = find_pool(name)
