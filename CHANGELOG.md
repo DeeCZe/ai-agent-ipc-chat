@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+- **Dashboard safe defaults**: `dashboard/server.py` now binds `127.0.0.1` by default (was `0.0.0.0`). Refuses to start on a non-loopback host when `DASHBOARD_TOKEN` is empty, exiting with a clear stderr error. Prints a warning when running on loopback without a token.
+- **`scripts/pool-dashboard`**: default `HOST=127.0.0.1`. New `--public` flag opts into `0.0.0.0` explicitly; combine with `--token` / `DASHBOARD_TOKEN` (server enforces). Usage/env docs updated.
+
 ### Added
 - `PROJECT_SETUP_TEMPLATES.md` - Šablony pro CLAUDE.md a AGENTS.md sekcí
 - Kompletní dokumentace co přidat do projektu pro IPC funkčnost

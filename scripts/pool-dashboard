@@ -10,7 +10,7 @@ set -euo pipefail
 
 DASHBOARD_DIR="${POOL_DASHBOARD_DIR:-/root/projekty/agent/dashboard}"
 PORT="${DASHBOARD_PORT:-18793}"
-HOST="${DASHBOARD_HOST:-0.0.0.0}"
+HOST="${DASHBOARD_HOST:-127.0.0.1}"
 TOKEN="${DASHBOARD_TOKEN:-}"
 PID_FILE="/tmp/pool-dashboard.pid"
 LOG_FILE="/tmp/pool-dashboard.log"
@@ -26,17 +26,19 @@ NC='\033[0m'
 usage() {
     echo "Usage: pool-dashboard [options]"
     echo ""
-    echo "  pool-dashboard              Start dashboard (foreground)"
+    echo "  pool-dashboard              Start dashboard (foreground, 127.0.0.1)"
     echo "  pool-dashboard --bg         Start dashboard (background)"
-    echo "  pool-dashboard --port 8080  Custom port (default: 18792)"
+    echo "  pool-dashboard --port 8080  Custom port (default: 18793)"
+    echo "  pool-dashboard --host HOST  Bind explicit host (default: 127.0.0.1)"
+    echo "  pool-dashboard --public     Bind 0.0.0.0 (requires --token/DASHBOARD_TOKEN)"
     echo "  pool-dashboard --token SECRET  Set auth token"
     echo "  pool-dashboard stop         Stop background instance"
     echo "  pool-dashboard status       Check if running"
     echo ""
     echo "Environment:"
-    echo "  DASHBOARD_PORT  Port (default: 18792)"
-    echo "  DASHBOARD_HOST  Host (default: 0.0.0.0)"
-    echo "  DASHBOARD_TOKEN Auth token (optional)"
+    echo "  DASHBOARD_PORT  Port (default: 18793)"
+    echo "  DASHBOARD_HOST  Host (default: 127.0.0.1; --public sets 0.0.0.0)"
+    echo "  DASHBOARD_TOKEN Auth token (required for --public / non-loopback host)"
 }
 
 is_running() {
@@ -62,6 +64,10 @@ while [[ $# -gt 0 ]]; do
         --host)
             HOST="$2"
             shift 2
+            ;;
+        --public)
+            HOST="0.0.0.0"
+            shift
             ;;
         --token)
             export DASHBOARD_TOKEN="$2"

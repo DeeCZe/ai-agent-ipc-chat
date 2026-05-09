@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Pool Dashboard v2.1 — Web dashboard with terminal access for multi-pool IPC.
 
-Usage: python3 server.py [--port 18793] [--host 0.0.0.0] [--token SECRET]
+Usage: python3 server.py [--port 18793] [--host 127.0.0.1] [--token SECRET]
 """
 
+import ipaddress
 import json
 import os
 import subprocess
@@ -20,8 +21,21 @@ app = Flask(__name__)
 sock = Sock(app)
 
 PORT = int(os.environ.get("DASHBOARD_PORT", 18793))
-HOST = os.environ.get("DASHBOARD_HOST", "0.0.0.0")
+HOST = os.environ.get("DASHBOARD_HOST", "127.0.0.1")
 TOKEN = os.environ.get("DASHBOARD_TOKEN", "")
+
+
+def is_loopback_host(host: str) -> bool:
+    """Return True if host is loopback (localhost, 127.0.0.0/8, ::1)."""
+    if not host:
+        return False
+    if host.lower() in ("localhost", "ip6-localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
 
 # --- Auth ---
 
@@ -649,10 +663,26 @@ if __name__ == "__main__":
         else:
             i += 1
 
+    loopback = is_loopback_host(host)
+    if not loopback and not TOKEN:
+        print(
+            f"SECURITY: refusing to start on non-loopback host {host!r} without DASHBOARD_TOKEN. "
+            "Set DASHBOARD_TOKEN env var or pass --token SECRET. "
+            "Generate token with: openssl rand -hex 32",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
     # Auto-fix pools on startup
     auto_fix_pools()
 
     print(f"Pool Dashboard v2.1 running on http://{host}:{port}")
     if TOKEN:
-        print(f"Auth enabled (token set)")
+        print("Auth enabled (token set)")
+    elif loopback:
+        print(
+            "WARNING: DASHBOARD_TOKEN not set — auth disabled. "
+            "Safe only on loopback; do not expose this port.",
+            file=sys.stderr,
+        )
     app.run(host=host, port=port, debug=False, threaded=True)

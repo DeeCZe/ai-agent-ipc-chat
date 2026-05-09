@@ -518,6 +518,15 @@ openssl rand -hex 32
 
 The daemon refuses to start if the token is still the placeholder value from the example config.
 
+### Dashboard exposure
+
+The web dashboard (`dashboard/server.py`, launched via `pool-dashboard`) provides full WebSocket terminal access to tmux panes through `/ws/term/<session>/<pane>`. Anyone reaching that endpoint with a valid token can execute commands inside agent shells. Therefore:
+
+- **Default bind is `127.0.0.1`**. Local-only access; safe even without a token.
+- **Public exposure requires a token.** `pool-dashboard --public` (or `--host 0.0.0.0`) refuses to start unless `DASHBOARD_TOKEN` (or `--token`) is set. Generate the token with `openssl rand -hex 32`.
+- **Never expose `/ws/term` without a token.** Even on a private network, terminate the dashboard behind an authenticated reverse proxy or use SSH tunneling instead of `--public`.
+- **Loopback without a token prints a warning** at startup. This is allowed for development convenience, but treat any port-forward / tunnel as a public exposure and add a token before sharing.
+
 ### Transport security
 
 | Scenario | Protocol | Allowed |
