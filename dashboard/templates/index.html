@@ -635,6 +635,57 @@ body {
   flex-wrap: wrap;
   gap: 8px;
 }
+.controls-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ctrl-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px 8px;
+  background: rgba(255,255,255,0.02);
+}
+.ctrl-group-danger { border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.04); }
+.ctrl-group-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  margin-bottom: 5px;
+}
+.ctrl-group-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stuck-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background: rgba(245, 158, 11, 0.06);
+}
+.stuck-panel.has-error { border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.06); }
+.stuck-panel.has-warning { border-color: rgba(245, 158, 11, 0.45); }
+.stuck-panel-header {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--text-dim); margin-bottom: 6px;
+}
+.stuck-panel-list { display: flex; flex-direction: column; gap: 4px; }
+.stuck-row {
+  font-size: 12px; display: flex; gap: 6px; align-items: baseline;
+  padding: 4px 6px; border-radius: 4px; background: rgba(0,0,0,0.15);
+}
+.stuck-row .stuck-sev {
+  font-size: 9px; padding: 1px 5px; border-radius: 3px; text-transform: uppercase;
+  font-weight: 600; letter-spacing: 0.05em;
+}
+.stuck-sev-error { background: #ef4444; color: #fff; }
+.stuck-sev-warning { background: #f59e0b; color: #111; }
+.stuck-sev-info { background: #475569; color: #fff; }
+.stuck-row .stuck-agent { font-family: var(--mono); font-size: 11px; color: var(--text); }
+.stuck-row .stuck-detail { color: var(--text-dim); font-size: 11px; }
 .btn {
   padding: 6px 14px;
   border-radius: var(--radius-sm);
@@ -2034,7 +2085,7 @@ function renderCards() {
           <button class="card-action-btn danger" onclick="event.stopPropagation(); doStopPool('${esc(p.session)}', '${esc(p.pool)}')">Stop</button>
         </div>
         <div class="card-top">
-          <span class="card-name"><span class="pool-accent-dot"></span>${esc(p.pool)}<span class="health-dot" data-health-pool="${escAttr(p.pool)}" title="Pool health (loading…)"></span></span>
+          <span class="card-name"><span class="pool-accent-dot"></span>${esc(p.pool)}<span class="health-dot health-unknown" data-health-pool="${escAttr(p.pool)}" title="Pool health (loading…)"></span></span>
           <span class="card-session">${esc(p.session)}</span>
         </div>
         <div class="card-agents">
@@ -2091,6 +2142,7 @@ async function selectPool(poolName, session) {
     const data = await apiJSON(`/api/pool/${encodeURIComponent(poolName)}`);
     poolDetail = data;
     renderDetail();
+    refreshStuck(poolName);
 
     // Load messages for pool
     try {
@@ -2176,12 +2228,12 @@ function renderDetail() {
                 ${a.unread > 0
                   ? `<span class="unread-badge clickable" role="button" tabindex="0" title="Show unread for ${esc(a.id)}" onclick="event.stopPropagation(); jumpToUnread('${escAttr(p.pool)}','${escAttr(a.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();jumpToUnread('${escAttr(p.pool)}','${escAttr(a.id)}');}">${a.unread}</span>`
                   : '<span>0 unread</span>'}
-                <span style="font-family:var(--mono); font-size:10px">pane ${esc(String(a.pane || '?'))}</span>
-                <select class="autonomy-select" data-pool="${escAttr(p.pool)}" data-agent="${escAttr(a.id)}" title="Autonomy level (0=ask all, 3=full auto). Persists locally and sends AUTONOMY <n> to agent." onchange="onAutonomyChange(this)">
-                  <option value="0">a:0</option>
-                  <option value="1">a:1</option>
-                  <option value="2">a:2</option>
-                  <option value="3">a:3</option>
+                <span style="font-family:var(--mono); font-size:10px" title="${escAttr(String(a.pane || ''))}">pane ${esc(String(a.pane || '').split(':').pop() || '—')}</span>
+                <select class="autonomy-select" data-pool="${escAttr(p.pool)}" data-agent="${escAttr(a.id)}" title="Autonomy: 0=ask all, 1=ack only, 2=auto safe ops, 3=full auto. Sends AUTONOMY <n> to agent." onchange="onAutonomyChange(this)">
+                  <option value="0">0 · ask</option>
+                  <option value="1">1 · ack</option>
+                  <option value="2">2 · auto</option>
+                  <option value="3">3 · full</option>
                 </select>
                 <button class="card-action-btn" title="Restart this agent's pane" onclick="event.stopPropagation(); doRestartAgent('${escAttr(p.session)}','${escAttr(p.pool)}','${escAttr(a.id)}')">Restart</button>
               </div>
@@ -2190,14 +2242,31 @@ function renderDetail() {
         </div>
       </div>
 
-      <div class="controls-grid" style="margin-top:10px" id="detail-controls">
-        <button class="btn btn-primary btn-sm" onclick="openSendModal('${escAttr(p.pool)}')">Send Message</button>
-        <button class="btn btn-sm" onclick="copyAttach('${escAttr(p.session)}')">Copy Attach Cmd</button>
-        <button class="btn btn-success btn-sm" onclick="doRestartPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Restart</button>
-        <button class="btn btn-danger btn-sm" onclick="doStopPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Stop Pool</button>
-        <button class="btn btn-warn btn-sm" onclick="sendCtrlCToSelectedPool()" title="Send Ctrl+C to all open terminals in this pool">Interrupt (Ctrl+C)</button>
-        <button class="btn btn-sm" onclick="toggleMemoryInspector('${escAttr(p.pool)}')">Memory</button>
-        <a class="btn btn-sm" href="/api/pool/${escAttr(p.pool)}/bundle?messages=200" target="_blank" rel="noopener" title="Download pool bundle JSON (registry + last 200 messages + file inventory)" style="text-decoration:none;text-align:center">Bundle</a>
+      <div id="stuck-panel" class="stuck-panel" style="display:none; margin-top:10px"></div>
+
+      <div class="controls-groups" style="margin-top:10px" id="detail-controls">
+        <div class="ctrl-group">
+          <div class="ctrl-group-label">Primary</div>
+          <div class="ctrl-group-buttons">
+            <button class="btn btn-primary btn-sm" onclick="openSendModal('${escAttr(p.pool)}')">Send Message</button>
+            <button class="btn btn-success btn-sm" onclick="doRestartPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Restart</button>
+            <button class="btn btn-sm" onclick="toggleMemoryInspector('${escAttr(p.pool)}')">Memory</button>
+          </div>
+        </div>
+        <div class="ctrl-group ctrl-group-danger">
+          <div class="ctrl-group-label">Danger</div>
+          <div class="ctrl-group-buttons">
+            <button class="btn btn-warn btn-sm" onclick="sendCtrlCToSelectedPool()" title="Send Ctrl+C to all open terminals in this pool">Interrupt (Ctrl+C)</button>
+            <button class="btn btn-danger btn-sm" onclick="doStopPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Stop Pool</button>
+          </div>
+        </div>
+        <div class="ctrl-group">
+          <div class="ctrl-group-label">Utility</div>
+          <div class="ctrl-group-buttons">
+            <button class="btn btn-sm" onclick="copyAttach('${escAttr(p.session)}')">Copy Attach Cmd</button>
+            <a class="btn btn-sm" href="/api/pool/${escAttr(p.pool)}/bundle?messages=200" target="_blank" rel="noopener" title="Download pool bundle JSON (registry + last 200 messages + file inventory)" style="text-decoration:none;text-align:center">Bundle</a>
+          </div>
+        </div>
       </div>
       <div class="memory-inspector" id="memory-inspector" style="display:none">
         <div class="memory-toolbar">
@@ -3175,6 +3244,38 @@ function paintHealthFromCache() {
     el.classList.add(cls);
     el.title = title;
   });
+}
+
+async function refreshStuck(poolName) {
+  const el = document.getElementById('stuck-panel');
+  if (!el) return;
+  try {
+    const r = await fetch(`/api/pool/${encodeURIComponent(poolName)}/stuck`);
+    if (!r.ok) { el.style.display = 'none'; return; }
+    const data = await r.json();
+    const warnings = data.warnings || [];
+    if (!warnings.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    const hasErr = warnings.some(w => w.severity === 'error');
+    const hasWarn = warnings.some(w => w.severity === 'warning');
+    el.className = 'stuck-panel' + (hasErr ? ' has-error' : hasWarn ? ' has-warning' : '');
+    el.style.display = 'block';
+    el.innerHTML = `
+      <div class="stuck-panel-header">
+        <span>Stuck detector — ${warnings.length} issue${warnings.length > 1 ? 's' : ''}</span>
+        <button class="btn btn-sm" onclick="refreshStuck('${escAttr(poolName)}')" title="Refresh">↻</button>
+      </div>
+      <div class="stuck-panel-list">
+        ${warnings.map(w => `
+          <div class="stuck-row">
+            <span class="stuck-sev stuck-sev-${esc(w.severity || 'info')}">${esc(w.severity || 'info')}</span>
+            <span class="stuck-agent">${esc(w.agent || '*')}</span>
+            <span class="stuck-detail">${esc(w.reason || '')}: ${esc(w.detail || '')}</span>
+          </div>
+        `).join('')}
+      </div>`;
+  } catch(e) {
+    el.style.display = 'none';
+  }
 }
 
 async function refreshHealth() {

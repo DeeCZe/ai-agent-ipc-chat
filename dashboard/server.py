@@ -512,6 +512,15 @@ def api_pool_detail(name):
                 pool["registry"] = json.load(f)
         except (json.JSONDecodeError, OSError):
             pool["registry"] = None
+    reg_agents = (pool.get("registry") or {}).get("agents") or []
+    reg_by_id = {a.get("id"): a for a in reg_agents if a.get("id")}
+    for a in pool.get("agents", []):
+        ra = reg_by_id.get(a.get("id"))
+        if ra:
+            if not a.get("pane"):
+                a["pane"] = ra.get("pane", "")
+            if not a.get("type"):
+                a["type"] = ra.get("type", "")
     return jsonify(pool)
 
 
