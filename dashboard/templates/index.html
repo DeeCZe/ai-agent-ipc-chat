@@ -1051,7 +1051,9 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
         <textarea id="composer-input" rows="1" placeholder="Select a pool to send messages…" disabled
           onkeydown="composerKey(event)" oninput="composerInputChange(this)"></textarea>
         <div class="autocomplete-list" id="composer-autocomplete" style="display:none"></div>
+        <div class="autocomplete-list" id="composer-recent" style="display:none"></div>
       </div>
+      <button id="composer-recent-btn" class="btn btn-sm" onclick="composerToggleRecent()" title="Recent messages" disabled>&#9776;</button>
       <button id="composer-send" class="btn btn-primary btn-sm" onclick="composerSend()" disabled>Send</button>
     </div>
   </div>
@@ -2337,6 +2339,7 @@ async function doSend() {
 
   const result = await sendDashboardMessage(pool, target, message);
   if (result.ok) {
+    recordRecentMessage(message);
     closeAllModals();
     toast('Message sent', 'success');
   } else if (result.error !== 'Unauthorized') {
@@ -2459,12 +2462,75 @@ async function composerSend() {
   sendBtn.textContent = 'Send';
   sendBtn.disabled = !selectedPool;
   if (result.ok) {
+    recordRecentMessage(message);
     input.value = '';
     composerAutosize(input);
     toast('Sent', 'success');
   } else if (result.error !== 'Unauthorized') {
     toast('Send failed: ' + result.error, 'error');
   }
+}
+
+function loadRecentMessages() {
+  try {
+    const raw = localStorage.getItem('dashboard_recent_msgs');
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter(s => typeof s === 'string') : [];
+  } catch (e) { return []; }
+}
+
+function recordRecentMessage(msg) {
+  const trimmed = (msg || '').trim();
+  if (!trimmed) return;
+  let list = loadRecentMessages().filter(s => s !== trimmed);
+  list.unshift(trimmed);
+  list = list.slice(0, 10);
+  try { localStorage.setItem('dashboard_recent_msgs', JSON.stringify(list)); } catch (e) {}
+}
+
+function composerToggleRecent() {
+  const list = document.getElementById('composer-recent');
+  const auto = document.getElementById('composer-autocomplete');
+  if (!list) return;
+  if (list.style.display !== 'none') { list.style.display = 'none'; return; }
+  if (auto) auto.style.display = 'none';
+  const items = loadRecentMessages();
+  if (items.length === 0) {
+    list.innerHTML = '<div class="autocomplete-item" style="opacity:0.6">no recent messages</div>';
+  } else {
+    list.innerHTML = items.map((m, i) => {
+      const preview = m.length > 80 ? m.slice(0, 80) + '…' : m;
+      return `<div class="autocomplete-item" onmousedown="composerInsertRecent(${i})" title="${escAttr(m)}">${esc(preview)}</div>`;
+    }).join('');
+  }
+  list.style.display = '';
+  // Close on outside click
+  setTimeout(() => {
+    document.addEventListener('mousedown', composerRecentOutside, { once: true });
+  }, 0);
+}
+
+function composerRecentOutside(e) {
+  const list = document.getElementById('composer-recent');
+  const btn = document.getElementById('composer-recent-btn');
+  if (!list) return;
+  if (list.contains(e.target) || (btn && btn.contains(e.target))) {
+    document.addEventListener('mousedown', composerRecentOutside, { once: true });
+    return;
+  }
+  list.style.display = 'none';
+}
+
+function composerInsertRecent(idx) {
+  const items = loadRecentMessages();
+  const msg = items[idx];
+  if (!msg) return;
+  const el = document.getElementById('composer-input');
+  el.value = msg;
+  composerAutosize(el);
+  document.getElementById('composer-recent').style.display = 'none';
+  el.focus();
 }
 
 function updateComposer() {
@@ -2477,6 +2543,8 @@ function updateComposer() {
   input.disabled = !enabled;
   sendBtn.disabled = !enabled;
   targetSel.disabled = !enabled;
+  const recentBtn = document.getElementById('composer-recent-btn');
+  if (recentBtn) recentBtn.disabled = !enabled;
   input.placeholder = enabled
     ? 'Message ' + (selectedPool || '') + ' (Enter to send, Shift+Enter newline)'
     : 'Select a pool to send messages…';
