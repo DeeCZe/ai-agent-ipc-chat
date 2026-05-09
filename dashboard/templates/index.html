@@ -910,6 +910,7 @@ body {
       <div class="panel-header-left">
         <span>Messages</span>
         <span id="msg-pool-name" style="color:var(--accent); font-size:11px; text-transform:none; letter-spacing:0;"></span>
+        <span id="msg-context" style="color:var(--text-dim); font-size:10px; text-transform:none; letter-spacing:0; margin-left:6px;"></span>
       </div>
       <div class="panel-header-right">
         <div class="msg-filter-bar">
@@ -1227,6 +1228,10 @@ function connectSSE() {
           selectedPool = null;
           poolDetail = null;
           renderDetail();
+          const ctx = document.getElementById('msg-context');
+          if (ctx) ctx.textContent = '';
+          const name = document.getElementById('msg-pool-name');
+          if (name) name.textContent = '';
         }
       }
       sseConnected = true;
@@ -1594,6 +1599,32 @@ function renderMessages() {
     const scroll = document.getElementById('msg-scroll');
     scroll.scrollTop = scroll.scrollHeight;
   }
+
+  updateMsgContext(msgs.length);
+}
+
+function updateMsgContext(visibleCount) {
+  const ctx = document.getElementById('msg-context');
+  if (!ctx) return;
+  if (!selectedPool && !document.getElementById('msg-filter-pool').value) {
+    ctx.textContent = '';
+    return;
+  }
+  const parts = [];
+  if (poolDetail && poolDetail.session) {
+    parts.push('session:' + poolDetail.session);
+  }
+  const fp = document.getElementById('msg-filter-pool').value;
+  const fa = document.getElementById('msg-filter-agent').value;
+  if (fp) parts.push('pool:' + fp);
+  if (fa) parts.push('agent:' + fa);
+  const total = (allMessages || []).length;
+  parts.push((typeof visibleCount === 'number' ? visibleCount : total) + '/' + total + ' msgs');
+  if (poolDetail && Array.isArray(poolDetail.agents)) {
+    const unread = poolDetail.agents.reduce((s, a) => s + (a.unread || 0), 0);
+    if (unread > 0) parts.push(unread + ' unread');
+  }
+  ctx.textContent = parts.join(' · ');
 }
 
 function getFromClass(from) {
