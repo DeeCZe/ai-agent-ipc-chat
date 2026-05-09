@@ -343,15 +343,18 @@ def remove_agent_from_pool(session, agent_id):
         return False
 
 
-def list_projects():
-    """List available project directories."""
+def list_projects(q=None):
+    """List available project directories. Optional q filters by case-insensitive substring on name+path."""
     projects = []
+    needle = q.lower() if q else None
     for base in ["/root/projekty"]:
         if not os.path.isdir(base):
             continue
         for d in sorted(os.listdir(base)):
             full = os.path.join(base, d)
             if os.path.isdir(full) and not d.startswith("."):
+                if needle and needle not in d.lower() and needle not in full.lower():
+                    continue
                 has_ipc = os.path.isdir(os.path.join(full, "ipc"))
                 projects.append({"name": d, "path": full, "has_ipc": has_ipc})
     return projects
@@ -397,7 +400,8 @@ def api_messages(name):
 
 @app.route("/api/projects")
 def api_projects():
-    return jsonify(list_projects())
+    q = request.args.get("q", "").strip()
+    return jsonify(list_projects(q=q or None))
 
 
 @app.route("/api/send", methods=["POST"])

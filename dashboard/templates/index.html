@@ -2046,9 +2046,12 @@ async function fetchProjectSuggestions(val) {
       const data = await apiJSON('/api/projects?q=' + encodeURIComponent(val));
       const list = document.getElementById('np-autocomplete');
       if (Array.isArray(data) && data.length > 0) {
-        list.innerHTML = data.map(d =>
-          `<div class="autocomplete-item" onclick="selectProject('${escAttr(d)}')">${esc(d)}</div>`
-        ).join('');
+        list.innerHTML = data.map(d => {
+          const path = (d && typeof d === 'object') ? (d.path || '') : String(d);
+          const name = (d && typeof d === 'object') ? (d.name || path) : String(d);
+          const ipcMark = (d && d.has_ipc) ? ' <span style="color:var(--green);font-size:11px">[ipc]</span>' : '';
+          return `<div class="autocomplete-item" onclick="selectProject('${escAttr(path)}')">${esc(name)} <span style="color:var(--text-dim);font-size:11px">${esc(path)}</span>${ipcMark}</div>`;
+        }).join('');
         list.style.display = '';
       } else {
         list.style.display = 'none';
