@@ -1102,6 +1102,75 @@ def terminal_ws(ws, session, pane_index):
             _active_terminals -= 1
 
 
+@app.route("/api/health")
+def api_health():
+    """Aggregate health: tmux liveness, IPC writability, registry, stuck count."""
+    pools = get_pools(force=True)
+    issues = []
+    out = []
+    for p in pools:
+        name = p.get("pool", "")
+        session = p.get("session", "")
+        ipc_dir = p.get("ipc_dir", "")
+        tmux_alive = bool(session) and subprocess.call(
+            ["tmux", "has-session", "-t", session],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ) == 0
+        ipc_writable = bool(ipc_dir) and os.path.isdir(ipc_dir) and os.access(ipc_dir, os.W_OK)
+        reg_path = resolve_registry_path(ipc_dir, name) if ipc_dir else None
+        registry_ok = bool(reg_path) and os.path.isfile(reg_path)
+        stuck_warnings = 0
+        idle_threshold = max(1, int(request.args.get("idle_minutes", 60) or 60)) * 60
+        unread_threshold = max(1, int(request.args.get("unread_minutes", 30) or 30)) * 60
+        try:
+            now = time.time()
+            if ipc_dir and os.path.isdir(ipc_dir):
+                log_path = os.path.join(ipc_dir, "admin-chat.log")
+                if os.path.isfile(log_path):
+                    if now - os.path.getmtime(log_path) > idle_threshold:
+                        stuck_warnings += 1
+                for entry in os.listdir(ipc_dir):
+                    if entry.startswith("inbox-") and entry.endswith(".jsonl"):
+                        full = os.path.join(ipc_dir, entry)
+                        if _count_inbox_unread(full) > 0 and now - os.path.getmtime(full) > unread_threshold:
+                            stuck_warnings += 1
+        except OSError:
+            pass
+
+        pool_issues = []
+        if not tmux_alive:
+            pool_issues.append("tmux_session_missing")
+        if not ipc_writable:
+            pool_issues.append("ipc_dir_unwritable")
+        if not registry_ok:
+            pool_issues.append("registry_missing")
+        if stuck_warnings:
+            pool_issues.append(f"stuck:{stuck_warnings}")
+        if pool_issues:
+            issues.append({"pool": name, "problems": pool_issues})
+
+        out.append({
+            "pool": name,
+            "session": session,
+            "tmux_alive": tmux_alive,
+            "ipc_writable": ipc_writable,
+            "registry_ok": registry_ok,
+            "last_activity": p.get("last_activity", "-"),
+            "agent_count": len(p.get("agents") or []),
+            "total_unread": p.get("total_unread", 0),
+            "total_msgs": p.get("total_msgs", 0),
+            "stuck_warnings": stuck_warnings,
+        })
+
+    return jsonify({
+        "ok": len(issues) == 0,
+        "pool_count": len(pools),
+        "pools": out,
+        "issues": issues,
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime()),
+    })
+
+
 # --- Startup: auto-fix pool registries ---
 
 def auto_fix_pools():

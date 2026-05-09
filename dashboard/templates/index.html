@@ -1078,6 +1078,43 @@ body {
   font-size: 14px;
 }
 .composer-quote .quote-clear:hover { color: var(--red); }
+
+.composer-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 8px 0;
+}
+.composer-templates:empty { display: none; }
+.tpl-chip {
+  background: var(--surface2);
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 2px 9px;
+  font-size: 11px;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+  transition: background 0.1s, color 0.1s;
+}
+.tpl-chip:hover { background: var(--surface); color: var(--text); border-color: var(--accent); }
+.tpl-chip:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.health-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: 6px;
+  background: var(--text-dim);
+  vertical-align: middle;
+  transition: background 0.2s, box-shadow 0.2s;
+}
+.health-dot.health-ok { background: #2ea043; box-shadow: 0 0 4px rgba(46,160,67,0.4); }
+.health-dot.health-warn { background: #d29922; box-shadow: 0 0 4px rgba(210,153,34,0.5); }
+.health-dot.health-err { background: #f85149; box-shadow: 0 0 4px rgba(248,81,73,0.5); }
+.health-dot.health-unknown { background: var(--text-dim); }
 .msg-reply-btn { background: none; border: none; cursor: pointer; }
 
 /* ============= COMPOSER (F07) ============= */
@@ -1257,6 +1294,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
       </div>
     </div>
     <div class="composer-quote" id="composer-quote" style="display:none"></div>
+    <div class="composer-templates" id="composer-templates"></div>
     <div class="msg-composer" id="msg-composer">
       <select id="composer-target" title="Send target" disabled>
         <option value="ALL">ALL</option>
@@ -1996,7 +2034,7 @@ function renderCards() {
           <button class="card-action-btn danger" onclick="event.stopPropagation(); doStopPool('${esc(p.session)}', '${esc(p.pool)}')">Stop</button>
         </div>
         <div class="card-top">
-          <span class="card-name"><span class="pool-accent-dot"></span>${esc(p.pool)}</span>
+          <span class="card-name"><span class="pool-accent-dot"></span>${esc(p.pool)}<span class="health-dot" data-health-pool="${escAttr(p.pool)}" title="Pool health (loading…)"></span></span>
           <span class="card-session">${esc(p.session)}</span>
         </div>
         <div class="card-agents">
@@ -2025,6 +2063,9 @@ function renderCards() {
     <div class="new-pool-card" onclick="openNewPoolModal()">
       <span class="plus">+</span> New Pool
     </div>`;
+
+  // Repaint health badges from cached or fresh /api/health
+  if (typeof refreshHealth === 'function') refreshHealth();
 }
 
 function getStatusDotClass(agent) {
@@ -2156,6 +2197,7 @@ function renderDetail() {
         <button class="btn btn-danger btn-sm" onclick="doStopPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Stop Pool</button>
         <button class="btn btn-warn btn-sm" onclick="sendCtrlCToSelectedPool()" title="Send Ctrl+C to all open terminals in this pool">Interrupt (Ctrl+C)</button>
         <button class="btn btn-sm" onclick="toggleMemoryInspector('${escAttr(p.pool)}')">Memory</button>
+        <a class="btn btn-sm" href="/api/pool/${escAttr(p.pool)}/bundle?messages=200" target="_blank" rel="noopener" title="Download pool bundle JSON (registry + last 200 messages + file inventory)" style="text-decoration:none;text-align:center">Bundle</a>
       </div>
       <div class="memory-inspector" id="memory-inspector" style="display:none">
         <div class="memory-toolbar">
@@ -3100,6 +3142,63 @@ function composerAutosize(el) {
   el.style.height = Math.min(el.scrollHeight, 160) + 'px';
 }
 
+let composerTemplates = [];
+async function loadTemplateChips() {
+  const wrap = document.getElementById('composer-templates');
+  if (!wrap) return;
+  try {
+    const r = await fetch('/api/templates');
+    if (!r.ok) return;
+    const list = await r.json();
+    composerTemplates = Array.isArray(list) ? list : [];
+    wrap.innerHTML = composerTemplates.map((t, i) =>
+      `<button type="button" class="tpl-chip" data-tpl-idx="${i}" title="${escAttr(t.body || '')}" onclick="applyTemplate(${i})">${esc(t.label || t.key || '?')}</button>`
+    ).join('');
+  } catch (e) {
+    // silent — chips just stay empty
+  }
+}
+
+let _healthTimer = null;
+async function refreshHealth() {
+  try {
+    const r = await fetch('/api/health');
+    if (!r.ok) return;
+    const data = await r.json();
+    (data.pools || []).forEach(p => {
+      const el = document.querySelector(`.health-dot[data-health-pool="${(p.pool || '').replace(/"/g, '\\"')}"]`);
+      if (!el) return;
+      let cls = 'health-ok';
+      let title = `${p.pool}: tmux=${p.tmux_alive ? 'up' : 'DOWN'}, ipc=${p.ipc_writable ? 'ok' : 'BAD'}, registry=${p.registry_ok ? 'ok' : 'MISSING'}, stuck=${p.stuck_warnings}, last=${p.last_activity}`;
+      if (!p.tmux_alive || !p.ipc_writable || !p.registry_ok) cls = 'health-err';
+      else if (p.stuck_warnings > 0) cls = 'health-warn';
+      el.classList.remove('health-ok','health-warn','health-err','health-unknown');
+      el.classList.add(cls);
+      el.title = title;
+    });
+  } catch (e) { /* silent */ }
+}
+
+function startHealthPolling() {
+  if (_healthTimer) return;
+  refreshHealth();
+  _healthTimer = setInterval(refreshHealth, 30000);
+}
+
+function applyTemplate(idx) {
+  const t = composerTemplates[idx];
+  if (!t) return;
+  const ta = document.getElementById('composer-input');
+  if (!ta || ta.disabled) {
+    toast('Select a pool before applying a template', 'warning');
+    return;
+  }
+  ta.value = t.body || '';
+  ta.focus();
+  composerAutosize(ta);
+  composerInputChange(ta);
+}
+
 let composerMentionState = { active: false, anchor: -1, query: '', items: [], selected: 0 };
 
 function composerInputChange(el) {
@@ -3759,6 +3858,12 @@ function init() {
 
   // Init composer (F07)
   updateComposer();
+
+  // Load template chips (F24)
+  loadTemplateChips();
+
+  // Start health polling (F25)
+  startHealthPolling();
 
   // Connect SSE
   connectSSE();
