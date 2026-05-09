@@ -480,6 +480,8 @@ def stream():
     def generate():
         # Track log file positions for each pool to detect new messages
         log_positions = {}
+        last_heartbeat = time.monotonic()
+        HEARTBEAT_INTERVAL = 15.0
 
         while True:
             # Push pool status
@@ -525,6 +527,11 @@ def stream():
                         unread[f"{pool_name}/{a['id']}"] = a["unread"]
             if unread:
                 yield f"event: unread\ndata: {json.dumps(unread)}\n\n"
+
+            now = time.monotonic()
+            if now - last_heartbeat >= HEARTBEAT_INTERVAL:
+                yield ": heartbeat\n\n"
+                last_heartbeat = now
 
             time.sleep(5)
 
