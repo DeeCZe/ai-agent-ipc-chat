@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pool Dashboard — Login</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface2: #1f242c;
+    --border: #30363d;
+    --text: #e6edf3;
+    --text-dim: #7d8590;
+    --accent: #1f6feb;
+    --accent-hover: #388bfd;
+    --error: #f85149;
+    --success: #3fb950;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .login-card {
+    width: 100%;
+    max-width: 380px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 28px 28px 24px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .brand-title {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+  }
+  .brand-sub {
+    color: var(--text-dim);
+    font-size: 12px;
+    margin-bottom: 22px;
+    font-family: var(--mono);
+  }
+  label {
+    display: block;
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+  }
+  input[type="password"], input[type="text"] {
+    width: 100%;
+    padding: 10px 12px;
+    background: var(--surface2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-size: 13px;
+    outline: none;
+  }
+  input[type="password"]:focus, input[type="text"]:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(31, 111, 235, 0.25);
+  }
+  .row { margin-bottom: 14px; }
+  .row-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0 18px;
+    color: var(--text-dim);
+    font-size: 12px;
+  }
+  button.submit {
+    width: 100%;
+    padding: 10px 12px;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.12s ease;
+  }
+  button.submit:hover { background: var(--accent-hover); }
+  button.submit:disabled { opacity: 0.6; cursor: progress; }
+  .msg {
+    margin-top: 14px;
+    padding: 9px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    display: none;
+    font-family: var(--mono);
+  }
+  .msg.error { display: block; background: rgba(248, 81, 73, 0.12); border: 1px solid rgba(248, 81, 73, 0.4); color: var(--error); }
+  .msg.success { display: block; background: rgba(63, 185, 80, 0.12); border: 1px solid rgba(63, 185, 80, 0.4); color: var(--success); }
+  .footer {
+    margin-top: 20px;
+    color: var(--text-dim);
+    font-size: 11px;
+    font-family: var(--mono);
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+  <form class="login-card" id="login-form" autocomplete="off">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span class="brand-title">Pool Dashboard</span>
+    </div>
+    <div class="brand-sub">Sign in with your dashboard token to start a session.</div>
+    <div class="row">
+      <label for="token">Dashboard token</label>
+      <input id="token" type="password" autocomplete="current-password" required autofocus
+             placeholder="paste token…">
+    </div>
+    <button type="submit" class="submit" id="submit-btn">Sign in</button>
+    <div id="msg" class="msg"></div>
+    <div class="footer">Session lasts 30 days &middot; HttpOnly cookie</div>
+  </form>
+
+<script>
+(function () {
+  const form = document.getElementById('login-form');
+  const tokenInput = document.getElementById('token');
+  const btn = document.getElementById('submit-btn');
+  const msg = document.getElementById('msg');
+  const NEXT = {{ next_url|tojson }};
+
+  // If URL contains ?token=… exchange it automatically and redirect.
+  const params = new URLSearchParams(window.location.search);
+  const urlToken = params.get('token');
+  if (urlToken) {
+    submitToken(urlToken, true);
+  }
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitToken(tokenInput.value.trim(), false);
+  });
+
+  async function submitToken(token, fromUrl) {
+    if (!token) return;
+    btn.disabled = true;
+    msg.className = 'msg';
+    msg.textContent = '';
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, next: NEXT })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        msg.className = 'msg success';
+        msg.textContent = 'Signed in. Redirecting…';
+        const target = data.redirect || '/';
+        // Replace history so token never lingers in browser navigation
+        window.location.replace(target);
+        return;
+      }
+      msg.className = 'msg error';
+      msg.textContent = (data && data.error) || 'Login failed.';
+    } catch (e) {
+      msg.className = 'msg error';
+      msg.textContent = 'Network error: ' + (e.message || e);
+    } finally {
+      btn.disabled = false;
+      if (!fromUrl) tokenInput.select();
+    }
+  }
+})();
+</script>
+</body>
+</html>
