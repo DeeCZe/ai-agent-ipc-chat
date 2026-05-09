@@ -987,6 +987,45 @@ body {
   font-family: var(--mono);
 }
 
+/* ============= MEMORY INSPECTOR (F19) ============= */
+.memory-inspector {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  background: var(--surface2);
+}
+.memory-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.memory-toolbar select {
+  flex: 1;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 3px 6px;
+}
+.memory-meta { font-size: 10px; color: var(--text-dim); font-family: var(--mono); }
+.memory-content {
+  max-height: 240px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 /* ============= KB-SELECTED MESSAGE (F16) ============= */
 .msg-item.kb-selected {
   outline: 2px solid var(--accent);
@@ -2013,6 +2052,14 @@ function renderDetail() {
         <button class="btn btn-success btn-sm" onclick="doRestartPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Restart</button>
         <button class="btn btn-danger btn-sm" onclick="doStopPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Stop Pool</button>
         <button class="btn btn-warn btn-sm" onclick="sendCtrlCToSelectedPool()" title="Send Ctrl+C to all open terminals in this pool">Interrupt (Ctrl+C)</button>
+        <button class="btn btn-sm" onclick="toggleMemoryInspector('${escAttr(p.pool)}')">Memory</button>
+      </div>
+      <div class="memory-inspector" id="memory-inspector" style="display:none">
+        <div class="memory-toolbar">
+          <select id="memory-file" onchange="loadMemoryFile()"></select>
+          <span id="memory-meta" class="memory-meta"></span>
+        </div>
+        <pre id="memory-content" class="memory-content"></pre>
       </div>
     </div>`;
   refreshLastActivity();
@@ -2241,6 +2288,70 @@ function updateLaneCounts(allFilteredMsgs) {
     const k = el.dataset.count;
     el.textContent = counts[k] != null ? counts[k] : 0;
   });
+}
+
+let memoryInspectorPool = null;
+
+async function toggleMemoryInspector(pool) {
+  const wrap = document.getElementById('memory-inspector');
+  if (!wrap) return;
+  if (wrap.style.display !== 'none' && memoryInspectorPool === pool) {
+    wrap.style.display = 'none';
+    return;
+  }
+  memoryInspectorPool = pool;
+  wrap.style.display = '';
+  await populateMemoryFiles(pool);
+}
+
+async function populateMemoryFiles(pool) {
+  const sel = document.getElementById('memory-file');
+  const meta = document.getElementById('memory-meta');
+  const content = document.getElementById('memory-content');
+  sel.innerHTML = '<option value="">loading…</option>';
+  content.textContent = '';
+  meta.textContent = '';
+  try {
+    const res = await apiFetch('/api/pool/' + encodeURIComponent(pool) + '/memory');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const files = data.files || [];
+    if (files.length === 0) {
+      sel.innerHTML = '<option value="">(no memory files)</option>';
+      return;
+    }
+    sel.innerHTML = files.map(f => `<option value="${esc(f.file)}">${esc(f.file)} (${formatBytes(f.size)})</option>`).join('');
+    sel.value = files[0].file;
+    await loadMemoryFile();
+  } catch (e) {
+    if (e.message !== 'Unauthorized') toast('Memory list failed: ' + e.message, 'error');
+  }
+}
+
+async function loadMemoryFile() {
+  if (!memoryInspectorPool) return;
+  const sel = document.getElementById('memory-file');
+  const meta = document.getElementById('memory-meta');
+  const content = document.getElementById('memory-content');
+  const file = sel.value;
+  if (!file) { content.textContent = ''; return; }
+  content.textContent = 'loading…';
+  try {
+    const res = await apiFetch('/api/pool/' + encodeURIComponent(memoryInspectorPool) + '/memory?file=' + encodeURIComponent(file) + '&lines=400');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    content.textContent = (data.lines || []).join('\n') || '(empty)';
+    meta.textContent = formatBytes(data.size) + (data.truncated ? ' · tail-only' : '') + ' · ' + (data.lines || []).length + ' lines';
+  } catch (e) {
+    content.textContent = '';
+    if (e.message !== 'Unauthorized') toast('Memory load failed: ' + e.message, 'error');
+  }
+}
+
+function formatBytes(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1024 / 1024).toFixed(1) + ' MB';
 }
 
 async function doRestartAgent(session, pool, agent) {

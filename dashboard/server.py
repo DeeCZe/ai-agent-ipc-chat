@@ -505,6 +505,63 @@ def api_pool_stop():
     return jsonify({"ok": ok})
 
 
+@app.route("/api/pool/<name>/memory")
+def api_pool_memory(name):
+    pool = find_pool(name)
+    if not pool:
+        return jsonify({"error": "Pool not found"}), 404
+    ipc_dir = pool.get("ipc_dir", "")
+    if not ipc_dir or not os.path.isdir(ipc_dir):
+        return jsonify({"error": "Pool ipc dir missing"}), 404
+    rel = (request.args.get("file") or "").strip().lstrip("/")
+    max_lines = max(1, min(int(request.args.get("lines", 200) or 200), 2000))
+    if not rel:
+        # Index of allowed files
+        listing = []
+        try:
+            for entry in sorted(os.listdir(ipc_dir)):
+                full = os.path.join(ipc_dir, entry)
+                if entry == "admin-chat.log" or entry.startswith("inbox-") and entry.endswith(".jsonl"):
+                    if os.path.isfile(full):
+                        listing.append({"file": entry, "size": os.path.getsize(full)})
+            archive_dir = os.path.join(ipc_dir, "archive")
+            if os.path.isdir(archive_dir):
+                for entry in sorted(os.listdir(archive_dir)):
+                    if entry.endswith(".jsonl"):
+                        full = os.path.join(archive_dir, entry)
+                        if os.path.isfile(full):
+                            listing.append({"file": "archive/" + entry, "size": os.path.getsize(full)})
+        except OSError:
+            pass
+        return jsonify({"files": listing})
+    # Validate path (allowlist + no traversal)
+    if rel != "admin-chat.log" and not (rel.startswith("inbox-") and rel.endswith(".jsonl")) and not (rel.startswith("archive/") and rel.endswith(".jsonl")):
+        return jsonify({"error": "Not an allowlisted file"}), 400
+    target = os.path.realpath(os.path.join(ipc_dir, rel))
+    if not target.startswith(os.path.realpath(ipc_dir) + os.sep):
+        return jsonify({"error": "Path traversal blocked"}), 400
+    if not os.path.isfile(target):
+        return jsonify({"error": "File not found"}), 404
+    # Read tail of file (last N lines)
+    try:
+        size = os.path.getsize(target)
+        max_bytes = 256 * 1024
+        with open(target, "r", errors="replace") as f:
+            if size > max_bytes:
+                f.seek(size - max_bytes)
+                _ = f.readline()
+            content = f.read()
+        lines = content.splitlines()[-max_lines:]
+        return jsonify({
+            "file": rel,
+            "size": size,
+            "truncated": size > max_bytes,
+            "lines": lines,
+        })
+    except OSError as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
 @app.route("/api/agent/restart", methods=["POST"])
 def api_agent_restart():
     data = request.get_json(silent=True) or {}
