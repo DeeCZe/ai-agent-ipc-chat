@@ -911,6 +911,45 @@ body {
   }
 }
 
+/* ============= UNREAD DIGEST (F12) ============= */
+.unread-digest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  background: rgba(210, 153, 34, 0.08);
+  border: 1px solid rgba(210, 153, 34, 0.3);
+  border-radius: var(--radius-sm);
+}
+.unread-chip {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 2px 8px 2px 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+}
+.unread-chip:hover { border-color: var(--yellow); }
+.unread-chip .chip-pool {
+  display: inline-block;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--pool-accent, var(--yellow));
+}
+.unread-chip .chip-count {
+  background: var(--yellow);
+  color: #000;
+  border-radius: 8px;
+  padding: 0 6px;
+  font-weight: 700;
+}
+
 /* ============= MESSAGE LANES (F11) ============= */
 .msg-lanes {
   display: flex;
@@ -1081,6 +1120,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
       </div>
     </div>
     <div class="panel-body">
+      <div class="unread-digest" id="unread-digest" style="display:none"></div>
       <div id="cards-container" class="cards-grid">
         <div class="no-pools">Loading pools...</div>
       </div>
@@ -1463,6 +1503,7 @@ function connectSSE() {
     try {
       pools = JSON.parse(e.data);
       renderCards();
+      renderUnreadDigest();
       updateHeader();
       updateTerminalSelectors();
       updateMsgFilterPools();
@@ -1519,6 +1560,7 @@ function connectSSE() {
         }
       });
       renderCards();
+      renderUnreadDigest();
       updateHeader();
     } catch(err) {}
   });
@@ -1717,6 +1759,34 @@ function poolAccent(name) {
   }
   const idx = Math.abs(h) % POOL_PALETTE.length;
   return POOL_PALETTE[idx];
+}
+
+function renderUnreadDigest() {
+  const digest = document.getElementById('unread-digest');
+  if (!digest) return;
+  const chips = [];
+  (pools || []).forEach(p => {
+    (p.agents || []).forEach(a => {
+      if (a.unread && a.unread > 0) {
+        chips.push({ pool: p.pool, agent: a.id, unread: a.unread, accent: poolAccent(p.pool) });
+      }
+    });
+  });
+  if (chips.length === 0) {
+    digest.style.display = 'none';
+    digest.innerHTML = '';
+    return;
+  }
+  digest.style.display = '';
+  digest.innerHTML = chips.map(c => `
+    <span class="unread-chip" style="--pool-accent:${c.accent}" role="button" tabindex="0"
+      onclick="jumpToUnread('${escAttr(c.pool)}','${escAttr(c.agent)}')"
+      onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();jumpToUnread('${escAttr(c.pool)}','${escAttr(c.agent)}');}"
+      title="Show unread for ${esc(c.pool)}/${esc(c.agent)}">
+      <span class="chip-pool"></span>${esc(c.pool)}/${esc(c.agent)}
+      <span class="chip-count">${c.unread}</span>
+    </span>
+  `).join('');
 }
 
 function renderCards() {
