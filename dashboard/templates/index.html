@@ -2011,6 +2011,7 @@ function renderDetail() {
         <button class="btn btn-sm" onclick="copyAttach('${escAttr(p.session)}')">Copy Attach Cmd</button>
         <button class="btn btn-success btn-sm" onclick="doRestartPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Restart</button>
         <button class="btn btn-danger btn-sm" onclick="doStopPool('${escAttr(p.session)}', '${escAttr(p.pool)}')">Stop Pool</button>
+        <button class="btn btn-warn btn-sm" onclick="sendCtrlCToSelectedPool()" title="Send Ctrl+C to all open terminals in this pool">Interrupt (Ctrl+C)</button>
       </div>
     </div>`;
   refreshLastActivity();
@@ -2239,6 +2240,22 @@ function updateLaneCounts(allFilteredMsgs) {
     const k = el.dataset.count;
     el.textContent = counts[k] != null ? counts[k] : 0;
   });
+}
+
+async function sendCtrlCToSelectedPool() {
+  if (!selectedPool || !poolDetail) { toast('Select a pool first', 'error'); return; }
+  const matching = Object.values(terminals).filter(t => t.session === poolDetail.session && t.ws && t.ws.readyState === 1);
+  if (matching.length === 0) {
+    toast('No open terminals for this pool. Open a terminal first.', 'error');
+    return;
+  }
+  const ok = await confirmDialog('Send Ctrl+C to ' + matching.length + ' terminal(s) in ' + selectedPool + '?');
+  if (!ok) return;
+  let sent = 0;
+  matching.forEach(st => {
+    try { st.ws.send(JSON.stringify({ type: 'key', key: 'C-c' })); sent++; } catch (e) {}
+  });
+  toast('Sent Ctrl+C to ' + sent + ' pane(s)', 'success');
 }
 
 function moveSelectedMessage(delta) {
