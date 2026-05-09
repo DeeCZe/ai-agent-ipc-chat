@@ -27,6 +27,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - **pool-auto-start multi-pool isolation** — when a second pool starts in the same project directory, the script auto-detects existing `pool-*.json` registries in `$PROJECT_DIR/ipc/` and switches the new pool to an isolated subdirectory `$PROJECT_DIR/ipc/$POOL_NAME/`. Prevents shared `inbox-CC.jsonl` / `inbox-CX.jsonl` collisions between pools using default agent IDs. Explicit `POOL_IPC_DIR` env var still wins.
+- **pool-watcher**: typo `2>>1` (six occurrences) appended stderr to a literal file named `1` instead of redirecting to stdout. tmux/`ping-b`/`pool-msg` errors were silently dumped to disk. Replaced with `2>&1`.
+- **pool-watch** and **pool-test**: removed remaining hardcoded fallback to `/root/projekty/creator/ipc` (CHANGELOG v2.1.0 said this was done; two scripts were missed). Both now require `POOL_IPC_DIR` and print a clear hint pointing at `pool-env` when it is not set.
+- **node/package.json** version bumped from `1.5.0` to `2.1.0` to match `VERSION` and `CHANGELOG`.
+
+### Documentation
+- **README.md** rewritten for v2.1.0: corrected version, added web dashboard section, multi-pool setup walkthrough, complete command tables, current architecture diagram with all three layers + dashboard, accurate Gitea clone URL, current project tree (including `dashboard/`).
 
 ## [2.1.0] - 2026-04-10
 

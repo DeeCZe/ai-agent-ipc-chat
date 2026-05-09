@@ -1,6 +1,6 @@
 {
   "name": "pool-node",
-  "version": "1.5.0",
+  "version": "2.1.0",
   "description": "Pool Node Daemon — WebSocket bridge between OpenClaw and local IPC",
   "main": "pool-node.js",
   "scripts": {

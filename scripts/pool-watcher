@@ -52,7 +52,7 @@ check_pane() {
     local pane_target="$1"
     local expected_cmd="$2"
 
-    if ! tmux list-panes -t "$pane_target" >/dev/null 2>>1; then
+    if ! tmux list-panes -t "$pane_target" >/dev/null 2>&1; then
         echo "not_found"
         return
     fi
@@ -86,14 +86,14 @@ send_handshake() {
     local msg="CX: Ahoj! Jsem CC (Claude Code). Byl jsem spusten v poolu a detekoval jsem, ze ty (Codex) taky bezis. Pojdme spolupracovat. Pokud mas ukol, posli mi ho pres 'ping-a'. Ja ti muzu posilat ukoly pres 'ping-b'."
 
     # Send via ping-b
-    if command -v ping-b >/dev/null 2>>1; then
-        POOL_ADMIN_ID="CC" ping-b "$msg" >/dev/null 2>>1 &
+    if command -v ping-b >/dev/null 2>&1; then
+        POOL_ADMIN_ID="CC" ping-b "$msg" >/dev/null 2>&1 &
         log "Handshake odeslan pres ping-b"
     fi
 
     # Also log to admin chat
-    if command -v pool-msg >/dev/null 2>>1; then
-        pool-msg ALL "[watcher] CC a CX jsou aktivni - automaticke spojeni navazano" --from SYSTEM >/dev/null 2>>1 || true
+    if command -v pool-msg >/dev/null 2>&1; then
+        pool-msg ALL "[watcher] CC a CX jsou aktivni - automaticke spojeni navazano" --from SYSTEM >/dev/null 2>&1 || true
     fi
 
     HANDSHAKE_SENT=true
@@ -107,8 +107,8 @@ notify_state_change() {
 
     log "Stav zmenen: $agent $old_state -> $new_state"
 
-    if command -v pool-msg >/dev/null 2>>1; then
-        pool-msg ALL "[watcher] $agent: $old_state -> $new_state" --from SYSTEM >/dev/null 2>>1 || true
+    if command -v pool-msg >/dev/null 2>&1; then
+        pool-msg ALL "[watcher] $agent: $old_state -> $new_state" --from SYSTEM >/dev/null 2>&1 || true
     fi
 }
 

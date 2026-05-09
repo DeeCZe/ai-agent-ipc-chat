@@ -1,85 +1,185 @@
 # Dual AI Admin IPC
 
-IPC framework for autonomous collaboration between two AI CLI agents (Claude Code + Codex CLI) in tmux, with centralized management via WebSocket gateway.
+**Version 2.1.0** — IPC framework for autonomous collaboration between AI CLI agents (Claude Code + Codex CLI + Gemini) running in tmux. Includes a web dashboard with embedded terminals and an optional cloud gateway for multi-machine orchestration.
 
 ## What It Does
 
-Two AI agents share a tmux session and communicate through file-based IPC (JSONL inboxes + shared chat log). A Node.js daemon on each machine connects to an OpenClaw gateway over WebSocket, enabling remote pool management across multiple machines from a single control plane.
+Two or more AI agents share a tmux session and communicate through file-based IPC (per-agent JSONL inboxes + shared chat log). Multiple isolated pools run side by side on one machine. A Flask web dashboard provides live monitoring, embedded xterm terminals, and pool lifecycle controls. An optional Node.js daemon (`pool-node`) bridges local pools to a remote OpenClaw gateway over WebSocket so admins can drive the system from Telegram, Discord, or any other channel.
 
 ## Architecture
 
 ```
-  OpenClaw Gateway (cloud / self-hosted)
-        |  wss://
-        v
-  Pool Node Daemon (node/pool-node.js, one per machine)
-        |
-   +----+----+----  tmux sessions (one per pool)
-   |         |
- [CC]     [CX]     AI agents per pool
-   \       /
-    ipc/            JSONL inboxes + admin-chat.log
+                   Admin (Telegram / Discord / Web / CLI)
+                                  |
+                          OpenClaw Gateway (VPS)              [layer 1, optional]
+                                  | wss://
+                                  v
+                         pool-node daemon  ---  Web Dashboard  [layer 2]
+                                  |             (Flask + xterm)
+                  +---------------+-----------------+
+                  v               v                 v
+              tmux pool-a   tmux pool-b      tmux pool-c       [layer 3]
+              [CC | CX]    [CC | CX | RV]   [CC | CX]
+                  |               |                 |
+              ipc/pool-a/    ipc/pool-b/      ipc/pool-c/      file IPC
+              inbox-*.jsonl  inbox-*.jsonl    inbox-*.jsonl
+              admin-chat.log admin-chat.log   admin-chat.log
+              pool-a.json    pool-b.json      pool-c.json
 ```
 
-| Layer   | Component        | Role                                               |
-|---------|------------------|-----------------------------------------------------|
-| Gateway | OpenClaw         | Routes commands to nodes, chat/API interface         |
-| Node    | `pool-node.js`   | WebSocket daemon; discovers and manages local pools  |
-| Pool    | tmux session     | Two AI agents (CC + CX) communicating via file IPC   |
+Layers run independently. Local IPC works without the dashboard or gateway; the dashboard works without the gateway. Drop any layer and the rest keeps functioning.
 
 ## Quick Start
 
 ```bash
-git clone https://github.com/your-org/agent.git && cd agent
-./install.sh /path/to/your/project
+git clone ssh://git@tajny.domapp.tech:2222/domess/agent.git
+cd agent
+./install.sh /path/to/your/project          # installs scripts to ~/bin, writes ~/.bashrc, sets up CLAUDE.md/AGENTS.md
 source ~/.bashrc
-pool-auto-start /path/to/your/project          # launches tmux + CC + CX + handshake
-pool-test                                       # verify IPC health
+
+pool-auto-start /path/to/your/project       # interactive: pool name + agent types per pane
+pool-status                                  # show all pools
+pool-dashboard --bg                          # web UI on http://localhost:18793
 ```
 
-## Key Commands
+For multi-pool on the same project directory, see [Multi-Pool Setup](#multi-pool-setup) below.
+
+## Multi-Pool Setup
+
+`POOL_NAME` is the multi-pool key. Every pool gets its own tmux session (`pool-${name}`), its own per-pool registry (`pool-${name}.json`), and tags every JSONL message with `"pool":"${name}"`.
+
+```bash
+pool-auto-start /root/projekty/api  --name api    # tmux session pool-api,  ipc-CC.jsonl in api/ipc/
+pool-auto-start /root/projekty/web  --name web    # tmux session pool-web,  ipc-CC.jsonl in web/ipc/
+```
+
+If two pools share the same `$PROJECT_DIR/ipc/`, `pool-auto-start` automatically isolates the second one into a subdirectory (`ipc/${name}/`) so default `CC`/`CX` agent IDs don't collide. Explicit `POOL_IPC_DIR` always wins.
+
+Custom agent rosters per pool:
+
+```bash
+pool-auto-start /proj --name dev --agents "architect:claude,impl:codex,reviewer:claude"
+```
+
+## Commands
+
+### Pool Lifecycle
 
 | Command | Description |
 |---------|-------------|
-| `pool-auto-start [dir] [--name N]` | Create pool, launch agents, run handshake |
-| `pool-test [--name N]` | Verify IPC infrastructure health |
-| `ping-a "msg"` / `ping-b "msg"` | Send message to CC / CX (checks availability) |
-| `ipc-send FROM TO TYPE "body"` | Structured JSONL message to agent inbox |
-| `ipc-read WHO [--peek\|--count]` | Read (and ACK) agent inbox |
-| `pool-msg TARGET "msg"` | Append to shared admin chat log |
-| `pool-watch` | Tail admin chat log |
-| `pool-watcher start\|stop\|status` | Background daemon for auto-handshake |
-| `node node/pool-node.js` | Start WebSocket node daemon |
+| `pool-auto-start [dir] [--name N] [--agents "id:type,..."]` | Create pool, launch agents, run handshake |
+| `pool-start` | Interactive pool creation (legacy, prompts for dirs) |
+| `pool-status [pool] [--json]` | Multi-pool overview (table or machine-readable JSON) |
+| `pool-fix [--dry-run]` | Validate and auto-repair pool registries |
+| `pool-test [--name N]` | 10-point health check on a pool |
+| `pool-watcher start\|stop\|status` | Background daemon, auto-handshake when both agents come up |
+| `pool-dashboard [--bg] [--port P] [--token T]` | Launch the web dashboard |
+
+### Messaging
+
+| Command | Description |
+|---------|-------------|
+| `ipc-ping <agent-id> "msg"` | Generic ping to any agent in current pool (resolves pane from registry) |
+| `ipc-ping --list` / `ipc-ping <id> --check` | List agents in pool / check if agent is running |
+| `ping-a "msg"` / `ping-b "msg"` | Backwards-compatible wrappers for `ipc-ping CC` / `ipc-ping CX` |
+| `ipc-send <FROM> <TO> <TYPE> "body"` | Structured JSONL message to inbox (no tmux nudge) |
+| `ipc-read <CC\|CX> [--peek\|--count]` | Read inbox, auto-ACK and archive, clear |
+| `pool-msg <A\|B\|HUMAN\|ALL> "msg" [--from X] [--priority high]` | Append to admin chat log |
+| `pool-watch [--last N]` | `tail -F` admin-chat.log |
+| `pool-notify --for <ID>\|--all` | Filtered real-time notifications (requires inotify-tools) |
+| `chat-send <all\|a\|b> "msg" [high]` | Human operator wrapper around `pool-msg` |
+
+### Environment
+
+| Command | Description |
+|---------|-------------|
+| `eval $(pool-env <name>)` | Export `POOL_NAME`, `POOL_IPC_DIR`, `AGENT_*_PANE` for the named pool |
+
+### Optional Cloud Gateway
+
+| Command | Description |
+|---------|-------------|
+| `node node/pool-node.js` | Start the WebSocket bridge to an OpenClaw gateway |
+| `cd node && npm test` | Run Node.js test suite (`node:test`, no external test framework) |
+
+## Web Dashboard
+
+`pool-dashboard --bg` starts a Flask server on `http://localhost:18793`. Features:
+
+- Live pool list with per-agent status dots and unread counters
+- Embedded xterm.js terminals (read or read-write) wired to tmux panes via WebSocket
+- Live message stream over Server-Sent Events
+- Four layouts: Overview, Focus, Dual Terminal, Command
+- Pool lifecycle from the UI: create, restart, stop, add/remove agent
+- Browser notifications and sound on new messages
+- Bearer-token auth via `--token <secret>` or `DASHBOARD_TOKEN` env var
 
 ## Project Structure
 
 ```
 agent/
-├── scripts/                 Shell IPC commands (pool-auto-start, ping-a/b, ipc-send, ...)
-├── node/                    Pool Node daemon (Node.js)
-│   ├── pool-node.js         Entry point — WebSocket client to gateway
-│   ├── pool-node.json.example  Config template
-│   └── lib/                 pool-registry, command-handler, log-watcher
-├── openclaw/                Gateway integration (router, task-queue, tool defs)
-├── config/                  Example .bashrc and .tmux.conf
-├── docs/                    Extended documentation (see below)
-├── ipc/                     Runtime IPC dir (per-pool): inboxes, chat log, acks
-├── install.sh               Installer
-├── CLAUDE.md                Instructions for the Claude Code agent
-├── CHANGELOG.md             Version history
-└── VERSION                  1.5.0
+├── scripts/                Bash IPC scripts (installed to ~/bin/)
+│   ├── pool-auto-start     Pool lifecycle: create + launch + handshake
+│   ├── pool-start          Interactive legacy launcher
+│   ├── pool-status         Multi-pool overview (table / JSON)
+│   ├── pool-fix            Registry validator + auto-repair
+│   ├── pool-test           Health check
+│   ├── pool-watcher        Auto-handshake daemon
+│   ├── pool-env            Per-pool env-var eval helper
+│   ├── pool-dashboard      Dashboard launcher
+│   ├── pool-msg            Admin chat append
+│   ├── pool-notify         Filtered notifications
+│   ├── pool-watch          tail -F admin chat
+│   ├── ipc-ping            Generic agent ping
+│   ├── ipc-send / ipc-read JSONL inbox primitives
+│   ├── ping-a / ping-b     Legacy CC/CX wrappers
+│   └── chat-send           Human-operator helper
+│
+├── dashboard/              Flask web dashboard
+│   ├── server.py           Routes, SSE stream, WebSocket terminal proxy
+│   └── templates/index.html  SPA: pool cards, xterm panels, layout system
+│
+├── node/                   Pool Node Daemon (Node.js)
+│   ├── pool-node.js        WS client, heartbeat, command dispatch, /health
+│   ├── pool-node.json.example  Config template (gateway URL + PSK token)
+│   ├── lib/                pool-registry, command-handler, log-watcher, task-store
+│   └── test/               protocol, registry, command-handler, task-store tests
+│
+├── openclaw/               OpenClaw gateway integration
+│   ├── pool-router.js      Prefix routing (ss:, @node:, CC:, all:, status)
+│   ├── task-queue.js       Task lifecycle, chaining, timeout escalation
+│   ├── notification-formatter.js  Event → human-readable text
+│   ├── pool-admin-tool.json  Tool schema for the gateway LLM
+│   └── pool-admin-skill.md   Skill prompt
+│
+├── config/                 Example .bashrc and .tmux.conf
+├── docs/                   Operator + contributor docs (see below)
+├── install.sh              One-shot installer
+├── CLAUDE.md               Instructions for the Claude Code agent
+├── CHANGELOG.md            Semver history
+└── VERSION                 Current version (2.1.0)
 ```
 
 ## Documentation
 
 | Document | Description |
 |----------|-------------|
-| [docs/ONBOARDING.md](docs/ONBOARDING.md) | Start here if you are new to this project |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, data flows, design decisions |
-| [docs/WIRE_PROTOCOL.md](docs/WIRE_PROTOCOL.md) | WebSocket protocol reference |
-| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Installation, configuration, daily operations |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Contributing, specs, implementation plans |
+| [docs/ONBOARDING.md](docs/ONBOARDING.md) | Mental model, message-flow walkthrough, file-by-file reading order |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Three-layer design, data-flow diagrams, design decisions, failure modes |
+| [docs/WIRE_PROTOCOL.md](docs/WIRE_PROTOCOL.md) | WebSocket message types, fields, examples |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Install, configure, run pools, troubleshoot |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Contributing, conventions, testing, release process |
+| [PROJECT_SETUP_TEMPLATES.md](PROJECT_SETUP_TEMPLATES.md) | CLAUDE.md / AGENTS.md sections to drop into your project |
+
+## Testing
+
+```bash
+cd node && npm test     # Node.js test runner — protocol, registry, command-handler, task-store
+pool-test --name <pool> # Manual smoke check for a running pool
+```
+
+There is no automated test harness for the bash scripts; use `pool-test` after changes.
 
 ## License
 
-MIT -- see [LICENSE](LICENSE).
+MIT (LICENSE file pending).

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # pool-watch — Real-time admin chat monitoring (simplest monitoring)
-LOG="${POOL_IPC_LOG:-/root/projekty/creator/ipc/admin-chat.log}"
+set -euo pipefail
+LOG="${POOL_IPC_LOG:-${POOL_IPC_DIR:+$POOL_IPC_DIR/admin-chat.log}}"
+if [[ -z "${LOG:-}" ]]; then
+    echo "ERROR: POOL_IPC_LOG / POOL_IPC_DIR not set." >&2
+    echo "Use: eval \$(pool-env POOL_NAME)  or  export POOL_IPC_DIR=/path/to/project/ipc" >&2
+    exit 1
+fi
 LAST=20
 
 while [[ $# -gt 0 ]]; do

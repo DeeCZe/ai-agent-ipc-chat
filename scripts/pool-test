@@ -110,8 +110,10 @@ fi
 
 # Test 8: IPC directory
 printf "Test 8: IPC adresar existuje ... "
-IPC_DIR="${POOL_IPC_DIR:-/root/projekty/creator/ipc}"
-if [[ -d "$IPC_DIR" ]]; then
+IPC_DIR="${POOL_IPC_DIR:-}"
+if [[ -z "$IPC_DIR" ]]; then
+    echo -e "$WARN (POOL_IPC_DIR neni nastaveno; eval \$(pool-env <name>) nebo export POOL_IPC_DIR)"
+elif [[ -d "$IPC_DIR" ]]; then
     echo -e "$PASS"
 else
     echo -e "$FAIL ($IPC_DIR)"
@@ -119,7 +121,9 @@ fi
 
 # Test 9: Admin chat log
 printf "Test 9: Admin chat log existuje ... "
-if [[ -f "$IPC_DIR/admin-chat.log" ]]; then
+if [[ -z "$IPC_DIR" ]]; then
+    echo -e "$WARN (preskakuji: POOL_IPC_DIR neni nastaveno)"
+elif [[ -f "$IPC_DIR/admin-chat.log" ]]; then
     echo -e "$PASS"
 else
     echo -e "$WARN (vytvorim ...)"
