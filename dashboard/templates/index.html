@@ -987,6 +987,17 @@ body {
   font-family: var(--mono);
 }
 
+/* ============= AUTONOMY SLIDER (F20) ============= */
+.autonomy-select {
+  background: var(--surface);
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 1px 4px;
+}
+
 /* ============= MEMORY INSPECTOR (F19) ============= */
 .memory-inspector {
   margin-top: 12px;
@@ -2039,6 +2050,12 @@ function renderDetail() {
                   ? `<span class="unread-badge clickable" role="button" tabindex="0" title="Show unread for ${esc(a.id)}" onclick="event.stopPropagation(); jumpToUnread('${escAttr(p.pool)}','${escAttr(a.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();jumpToUnread('${escAttr(p.pool)}','${escAttr(a.id)}');}">${a.unread}</span>`
                   : '<span>0 unread</span>'}
                 <span style="font-family:var(--mono); font-size:10px">pane ${esc(String(a.pane || '?'))}</span>
+                <select class="autonomy-select" data-pool="${escAttr(p.pool)}" data-agent="${escAttr(a.id)}" title="Autonomy level (0=ask all, 3=full auto). Persists locally and sends AUTONOMY <n> to agent." onchange="onAutonomyChange(this)">
+                  <option value="0">a:0</option>
+                  <option value="1">a:1</option>
+                  <option value="2">a:2</option>
+                  <option value="3">a:3</option>
+                </select>
                 <button class="card-action-btn" title="Restart this agent's pane" onclick="event.stopPropagation(); doRestartAgent('${escAttr(p.session)}','${escAttr(p.pool)}','${escAttr(a.id)}')">Restart</button>
               </div>
             </div>
@@ -2063,6 +2080,7 @@ function renderDetail() {
       </div>
     </div>`;
   refreshLastActivity();
+  applyAutonomySelectors();
 }
 
 function parseActivityTs(raw) {
@@ -2291,6 +2309,32 @@ function updateLaneCounts(allFilteredMsgs) {
 }
 
 let memoryInspectorPool = null;
+
+function autonomyKey(pool, agent) { return 'dashboard_autonomy_' + pool + '_' + agent; }
+function loadAutonomyLevel(pool, agent) {
+  return localStorage.getItem(autonomyKey(pool, agent)) || '2';
+}
+
+async function onAutonomyChange(sel) {
+  const pool = sel.dataset.pool;
+  const agent = sel.dataset.agent;
+  const level = sel.value;
+  const ok = await confirmDialog('Set ' + agent + '@' + pool + ' autonomy to ' + level + '?\nThis sends "AUTONOMY ' + level + '" to that agent.');
+  if (!ok) {
+    sel.value = loadAutonomyLevel(pool, agent);
+    return;
+  }
+  localStorage.setItem(autonomyKey(pool, agent), level);
+  const result = await sendDashboardMessage(pool, agent, 'AUTONOMY ' + level);
+  if (result.ok) toast('Autonomy → ' + level, 'success');
+  else if (result.error !== 'Unauthorized') toast('Autonomy send failed: ' + result.error, 'error');
+}
+
+function applyAutonomySelectors() {
+  document.querySelectorAll('.autonomy-select').forEach(sel => {
+    sel.value = loadAutonomyLevel(sel.dataset.pool, sel.dataset.agent);
+  });
+}
 
 async function toggleMemoryInspector(pool) {
   const wrap = document.getElementById('memory-inspector');
