@@ -64,11 +64,34 @@ deliver_to() {
     ) 200>"$LOCK" 2>/dev/null || printf '%s\n' "$JSON" >> "$inbox" 2>/dev/null || true
 }
 
+# Resolve agent list for ALL fanout from pool registry; fallback legacy CC/CX/CCM.
+resolve_all_recipients() {
+    local reg=""
+    if [[ -n "$POOL" && -f "$IPC_DIR/pool-${POOL}.json" ]]; then
+        reg="$IPC_DIR/pool-${POOL}.json"
+    elif [[ -f "$IPC_DIR/pool.json" ]]; then
+        reg="$IPC_DIR/pool.json"
+    fi
+
+    if [[ -n "$reg" ]] && command -v jq >/dev/null 2>&1; then
+        local ids
+        ids=$(jq -r '.agents[]?.id // empty' "$reg" 2>/dev/null | awk 'NF' | tr '[:lower:]' '[:upper:]' | awk '!seen[$0]++') || ids=""
+        if [[ -n "$ids" ]]; then
+            printf '%s\n' "$ids"
+            return 0
+        fi
+        printf 'WARN: registry %s unusable, falling back to legacy CC/CX/CCM\n' "$reg" >&2
+    fi
+    printf 'CC\nCX\nCCM\n'
+}
+
 # Deliver to recipient(s)
 if [[ "$TO" == "ALL" ]]; then
-    deliver_to "CC"
-    deliver_to "CX"
-    deliver_to "CCM"
+    while IFS= read -r recipient; do
+        [[ -z "$recipient" ]] && continue
+        [[ "$recipient" == "$FROM" ]] && continue
+        deliver_to "$recipient"
+    done < <(resolve_all_recipients)
 else
     deliver_to "$TO"
 fi
