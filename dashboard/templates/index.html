@@ -435,6 +435,23 @@ body {
   gap: 6px;
   align-items: center;
 }
+.msg-filter-bar input[type="text"] {
+  padding: 3px 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  min-width: 140px;
+}
+.msg-filter-bar input[type="text"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.msg-filter-bar input.invalid-regex {
+  border-color: var(--red);
+}
 .msg-filter-bar select {
   padding: 3px 8px;
   border-radius: 4px;
@@ -951,6 +968,7 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
       </div>
       <div class="panel-header-right">
         <div class="msg-filter-bar">
+          <input type="text" id="msg-filter-search" placeholder="grep… (/regex/ ok)" oninput="applyMsgFilter()" onkeydown="if(event.key==='Escape'){this.value='';applyMsgFilter();}" title="Live grep / regex (Esc clears)">
           <select id="msg-filter-pool" onchange="applyMsgFilter()" title="Filter by pool">
             <option value="">All Pools</option>
           </select>
@@ -1640,6 +1658,15 @@ function renderMessages() {
     msgs = msgs.filter(m => m.from === filterAgent || m.to === filterAgent);
   }
 
+  const searchEl = document.getElementById('msg-filter-search');
+  const searchRaw = searchEl ? searchEl.value.trim() : '';
+  if (searchRaw) {
+    const matcher = buildSearchMatcher(searchRaw, searchEl);
+    if (matcher) msgs = msgs.filter(m => matcher(getMessageSearchBlob(m)));
+  } else if (searchEl) {
+    searchEl.classList.remove('invalid-regex');
+  }
+
   if (msgs.length === 0) {
     container.innerHTML = selectedPool
       ? '<div class="empty-state">No messages yet</div>'
@@ -1686,6 +1713,8 @@ function updateMsgContext(visibleCount) {
   const fa = document.getElementById('msg-filter-agent').value;
   if (fp) parts.push('pool:' + fp);
   if (fa) parts.push('agent:' + fa);
+  const fs = document.getElementById('msg-filter-search');
+  if (fs && fs.value.trim()) parts.push('grep:' + fs.value.trim());
   const total = (allMessages || []).length;
   parts.push((typeof visibleCount === 'number' ? visibleCount : total) + '/' + total + ' msgs');
   if (poolDetail && Array.isArray(poolDetail.agents)) {
@@ -1711,6 +1740,33 @@ function formatTime(ts) {
 
 function applyMsgFilter() {
   renderMessages();
+}
+
+function getMessageSearchBlob(m) {
+  return [m.time, m.from, m.to, m.pool, m.text || m.message || '']
+    .filter(Boolean)
+    .join(' ');
+}
+
+function buildSearchMatcher(raw, el) {
+  if (!raw) {
+    if (el) el.classList.remove('invalid-regex');
+    return null;
+  }
+  const regexMatch = raw.match(/^\/(.+)\/([igmsu]*)$/);
+  if (regexMatch) {
+    try {
+      const re = new RegExp(regexMatch[1], regexMatch[2] || 'i');
+      if (el) el.classList.remove('invalid-regex');
+      return (s) => re.test(s);
+    } catch (e) {
+      if (el) el.classList.add('invalid-regex');
+      return null;
+    }
+  }
+  if (el) el.classList.remove('invalid-regex');
+  const needle = raw.toLowerCase();
+  return (s) => s.toLowerCase().includes(needle);
 }
 
 function jumpToUnread(poolName, agentId) {
