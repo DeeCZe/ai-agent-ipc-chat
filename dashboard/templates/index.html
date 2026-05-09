@@ -1146,7 +1146,12 @@ let allMessages = [];
 let pinBottom = true;
 let soundEnabled = false;
 let notifEnabled = false;
-let authToken = localStorage.getItem('dashboard_token') || '';
+let authToken = (new URLSearchParams(location.search).get('token')) || localStorage.getItem('dashboard_token') || '';
+if (authToken && (new URLSearchParams(location.search).get('token'))) {
+  localStorage.setItem('dashboard_token', authToken);
+  // Strip token from address bar so it does not stay visible / leak via screenshots
+  history.replaceState(null, '', location.pathname);
+}
 let currentLayout = localStorage.getItem('dashboard_layout') || 'overview';
 let sseConnected = false;
 let eventSource = null;
