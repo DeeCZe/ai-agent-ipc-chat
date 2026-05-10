@@ -3029,10 +3029,14 @@ function connectTerminal(termId) {
   setTermStatus(termId, 'connecting');
   hideTermOverlay(termId);
 
-  // Connect WebSocket
+  // Connect WebSocket. Build the query via URLSearchParams so the separator
+  // is correct whether or not authToken is present (cookie auth sets no token).
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const roParam = state.readOnly ? '&readonly=1' : '';
-  const wsUrl = `${proto}//${location.host}/ws/term/${encodeURIComponent(session)}/${paneIdx}${getAuthParam()}${roParam}`;
+  const params = new URLSearchParams();
+  if (authToken) params.set('token', authToken);
+  if (state.readOnly) params.set('readonly', '1');
+  const qs = params.toString();
+  const wsUrl = `${proto}//${location.host}/ws/term/${encodeURIComponent(session)}/${paneIdx}${qs ? '?' + qs : ''}`;
 
   try {
     const ws = new WebSocket(wsUrl);
@@ -3104,6 +3108,12 @@ function toggleReadOnly(termId) {
   const roId = termId === 1 ? 'term1-readonly' : null;
   if (roId) {
     document.getElementById(roId).style.display = state.readOnly ? '' : 'none';
+  }
+
+  // Server-side RO is decided per WebSocket connection, so an open terminal
+  // has to reconnect for the new mode to actually take effect.
+  if (state.session && state.ws) {
+    connectTerminal(termId);
   }
 }
 
