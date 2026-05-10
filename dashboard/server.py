@@ -1141,9 +1141,19 @@ def api_pool_add_agent():
     session = data.get("session", "")
     agent_id = data.get("id", "")
     agent_type = data.get("type", "claude")
+    pool_name = session.replace("pool-", "", 1) if session else ""
     if not session or not agent_id:
+        audit_write(
+            "dashboard.pool.add_agent", pool_name, success=False,
+            error="missing session or agent id",
+            extra={"session": session, "agent": agent_id, "type": agent_type},
+        )
         return jsonify({"error": "Missing session or agent id"}), 400
     ok = add_agent_to_pool(session, agent_id, agent_type)
+    audit_write(
+        "dashboard.pool.add_agent", pool_name, success=ok,
+        extra={"session": session, "agent": agent_id, "type": agent_type},
+    )
     return jsonify({"ok": ok})
 
 
@@ -1152,9 +1162,19 @@ def api_pool_remove_agent():
     data = request.get_json(silent=True) or {}
     session = data.get("session", "")
     agent_id = data.get("id", "")
+    pool_name = session.replace("pool-", "", 1) if session else ""
     if not session or not agent_id:
+        audit_write(
+            "dashboard.pool.remove_agent", pool_name, success=False,
+            error="missing session or agent id",
+            extra={"session": session, "agent": agent_id},
+        )
         return jsonify({"error": "Missing session or agent id"}), 400
     ok = remove_agent_from_pool(session, agent_id)
+    audit_write(
+        "dashboard.pool.remove_agent", pool_name, success=ok,
+        extra={"session": session, "agent": agent_id},
+    )
     return jsonify({"ok": ok})
 
 
