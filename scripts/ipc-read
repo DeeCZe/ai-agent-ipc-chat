@@ -49,15 +49,37 @@ fi
 
 # Output messages in readable format
 echo "=== Inbox: $WHO ($UNREAD unread) ==="
-while IFS= read -r line; do
-    [[ -z "$line" ]] && continue
-    # Parse JSON fields with simple grep/sed (no python dependency)
+HAVE_JQ=0
+command -v jq >/dev/null 2>&1 && HAVE_JQ=1
+
+# parse_line <jsonl-line> — print fields tab-separated: from\ttype\tbody\tts\tid\tpool
+# Uses jq when available (handles escaped quotes/backslashes correctly);
+# falls back to grep/cut on jq miss or parse failure.
+parse_line() {
+    local line="$1" out=""
+    if [[ $HAVE_JQ -eq 1 ]]; then
+        if out=$(printf '%s' "$line" | jq -r \
+                '[(.from // ""),(.type // ""),(.body // ""),(.ts // ""),(.id // ""),(.pool // "")] | @tsv' \
+                2>/dev/null) && [[ -n "$out" ]]; then
+            printf '%s' "$out"
+            return 0
+        fi
+    fi
+    local from type body ts msg_id pool
     from=$(echo "$line" | grep -oP '"from":"[^"]*"' | cut -d'"' -f4)
     type=$(echo "$line" | grep -oP '"type":"[^"]*"' | cut -d'"' -f4)
     body=$(echo "$line" | grep -oP '"body":"[^"]*"' | cut -d'"' -f4)
-    ts=$(echo "$line" | grep -oP '"ts":"[^"]*"' | cut -d'"' -f4 | head -c 19)
+    ts=$(echo "$line" | grep -oP '"ts":"[^"]*"' | cut -d'"' -f4)
     msg_id=$(echo "$line" | grep -oP '"id":"[^"]*"' | cut -d'"' -f4)
     pool=$(echo "$line" | grep -oP '"pool":"[^"]*"' | cut -d'"' -f4 2>/dev/null || echo "")
+    printf '%s\t%s\t%s\t%s\t%s\t%s' "$from" "$type" "$body" "$ts" "$msg_id" "$pool"
+}
+
+while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    parsed=$(parse_line "$line")
+    IFS=$'\t' read -r from type body ts msg_id pool <<< "$parsed" || true
+    ts="${ts:0:19}"
 
     if [[ -n "$pool" ]]; then
         printf "[%s] [%s] %s (%s): %s\n" "$ts" "$pool" "$from" "$type" "$body"
