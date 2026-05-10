@@ -194,6 +194,27 @@ def find_pool_agents(pool_name):
     return []
 
 
+def resolve_pane(pool_name, agent_id):
+    """Resolve {pool, agent} to tmux pane target via registry. Returns "" on miss."""
+    if not pool_name or not agent_id:
+        return ""
+    ipc_dir = find_pool_ipc_dir(pool_name)
+    if not ipc_dir:
+        return ""
+    reg_path = resolve_registry_path(ipc_dir, pool_name)
+    if not reg_path or not os.path.isfile(reg_path):
+        return ""
+    try:
+        with open(reg_path) as f:
+            reg = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return ""
+    agent = next((a for a in reg.get("agents", []) if a.get("id") == agent_id), None)
+    if not agent:
+        return ""
+    return agent.get("pane", "") or ""
+
+
 def make_pool_env(pool_name):
     ipc_dir = find_pool_ipc_dir(pool_name)
     if not ipc_dir:
@@ -980,6 +1001,112 @@ def api_audit():
 
     entries.reverse()
     return jsonify({"entries": entries[:limit], "total": len(entries)})
+
+
+@app.route("/api/pane/send", methods=["POST"])
+def api_pane_send():
+    data = request.get_json(silent=True) or {}
+    pool_name = data.get("pool", "")
+    agent_id = data.get("agent", "")
+    text = data.get("text", "")
+    enter = bool(data.get("enter", True))
+    if not pool_name or not agent_id or text is None:
+        audit_write(
+            "dashboard.pane.send", pool_name, success=False,
+            error="missing pool, agent or text",
+            extra={"agent": agent_id, "text_len": len(text or "")},
+        )
+        return jsonify({"error": "Missing pool, agent or text"}), 400
+    pane = resolve_pane(pool_name, agent_id)
+    if not pane:
+        audit_write(
+            "dashboard.pane.send", pool_name, success=False, error="pane not found",
+            extra={"agent": agent_id, "text_len": len(text)},
+        )
+        return jsonify({"error": "Pane not found for agent"}), 404
+    text_str = str(text)
+    try:
+        subprocess.run(
+            ["tmux", "send-keys", "-t", pane, "-l", text_str],
+            timeout=5, capture_output=True,
+        )
+        if enter:
+            subprocess.run(
+                ["tmux", "send-keys", "-t", pane, "Enter"],
+                timeout=3, capture_output=True,
+            )
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError) as e:
+        audit_write(
+            "dashboard.pane.send", pool_name, success=False, error=str(e),
+            extra={"agent": agent_id, "pane": pane, "text_len": len(text_str), "enter": enter},
+        )
+        return jsonify({"ok": False, "error": "tmux send-keys failed"}), 500
+    audit_write(
+        "dashboard.pane.send", pool_name, success=True,
+        extra={"agent": agent_id, "pane": pane, "text_len": len(text_str), "enter": enter},
+    )
+    return jsonify({"ok": True, "pane": pane})
+
+
+@app.route("/api/pane/capture", methods=["POST"])
+def api_pane_capture():
+    data = request.get_json(silent=True) or {}
+    pool_name = data.get("pool", "")
+    agent_id = data.get("agent", "")
+    share = bool(data.get("share", False))
+    if not pool_name or not agent_id:
+        audit_write(
+            "dashboard.pane.capture", pool_name, success=False,
+            error="missing pool or agent", extra={"agent": agent_id},
+        )
+        return jsonify({"error": "Missing pool or agent"}), 400
+    pane = resolve_pane(pool_name, agent_id)
+    if not pane:
+        audit_write(
+            "dashboard.pane.capture", pool_name, success=False, error="pane not found",
+            extra={"agent": agent_id},
+        )
+        return jsonify({"error": "Pane not found for agent"}), 404
+    try:
+        result = subprocess.run(
+            ["tmux", "capture-pane", "-t", pane, "-p"],
+            timeout=5, capture_output=True, text=True,
+        )
+        captured = result.stdout if result.returncode == 0 else ""
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError) as e:
+        audit_write(
+            "dashboard.pane.capture", pool_name, success=False, error=str(e),
+            extra={"agent": agent_id, "pane": pane},
+        )
+        return jsonify({"ok": False, "error": "capture-pane failed"}), 500
+    if not captured:
+        audit_write(
+            "dashboard.pane.capture", pool_name, success=False, error="empty capture",
+            extra={"agent": agent_id, "pane": pane},
+        )
+        return jsonify({"ok": False, "error": "capture-pane returned empty"}), 500
+    shared = False
+    if share:
+        lines = [ln for ln in captured.splitlines() if ln.strip()]
+        snippet = "\n".join(lines[-20:])
+        if len(snippet) > 1500:
+            snippet = snippet[-1500:]
+        body = f"[capture {agent_id}@{pool_name}]\n{snippet}"
+        try:
+            shared = bool(send_message(pool_name, "ALL", body, sender="DASHBOARD"))
+        except Exception:
+            shared = False
+    audit_write(
+        "dashboard.pane.capture", pool_name, success=True,
+        extra={
+            "agent": agent_id, "pane": pane,
+            "capture_len": len(captured), "share": share, "shared": shared,
+        },
+    )
+    return jsonify({
+        "ok": True, "pane": pane, "text": captured,
+        "length": len(captured), "share": share, "shared": shared,
+    })
 
 
 @app.route("/api/agent/restart", methods=["POST"])
