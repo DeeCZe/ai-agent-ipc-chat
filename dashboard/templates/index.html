@@ -3071,6 +3071,15 @@ function connectTerminal(termId) {
           state.term.write(msg.content);
         } else if (msg.type === 'output' && msg.lines) {
           msg.lines.forEach(line => state.term.write(line + '\r\n'));
+        } else if (msg.type === 'error') {
+          // Server-side WS errors (Unauthorized / Pane not found /
+          // Max terminal connections / …) were previously silent — the
+          // user only saw a disconnected dot. Surface them in the
+          // terminal pane and as a toast so the cause is visible.
+          const errMsg = msg.msg || 'WebSocket error';
+          setTermStatus(termId, 'disconnected');
+          state.term.write('\r\n\x1b[31m  Error: ' + errMsg + '\x1b[0m\r\n');
+          toast('Terminal: ' + errMsg, 'error');
         }
       } catch(e) {
         // Raw text fallback
