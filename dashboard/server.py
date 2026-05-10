@@ -1079,15 +1079,37 @@ def api_pane_send():
         return jsonify({"error": "Pane not found for agent"}), 404
     text_str = str(text)
     try:
-        subprocess.run(
+        r1 = subprocess.run(
             ["tmux", "send-keys", "-t", pane, "-l", text_str],
-            timeout=5, capture_output=True,
+            timeout=5, capture_output=True, text=True,
         )
-        if enter:
-            subprocess.run(
-                ["tmux", "send-keys", "-t", pane, "Enter"],
-                timeout=3, capture_output=True,
+        if r1.returncode != 0:
+            err = (r1.stderr or "").strip().replace("\n", " ")[:300]
+            audit_write(
+                "dashboard.pane.send", pool_name, success=False,
+                error=f"tmux send-keys text rc={r1.returncode}: {err}",
+                extra={
+                    "agent": agent_id, "pane": pane,
+                    "text_len": len(text_str), "enter": enter, "stage": "text",
+                },
             )
+            return jsonify({"ok": False, "error": "tmux send-keys (text) failed"}), 500
+        if enter:
+            r2 = subprocess.run(
+                ["tmux", "send-keys", "-t", pane, "Enter"],
+                timeout=3, capture_output=True, text=True,
+            )
+            if r2.returncode != 0:
+                err = (r2.stderr or "").strip().replace("\n", " ")[:300]
+                audit_write(
+                    "dashboard.pane.send", pool_name, success=False,
+                    error=f"tmux send-keys enter rc={r2.returncode}: {err}",
+                    extra={
+                        "agent": agent_id, "pane": pane,
+                        "text_len": len(text_str), "enter": enter, "stage": "enter",
+                    },
+                )
+                return jsonify({"ok": False, "error": "tmux send-keys (enter) failed"}), 500
     except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError) as e:
         audit_write(
             "dashboard.pane.send", pool_name, success=False, error=str(e),
