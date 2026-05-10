@@ -1628,8 +1628,12 @@ let messagesPaused = false;
 let pausedBufferedCount = 0;
 let activeLane = 'all';
 let replyContext = null;
-let soundEnabled = false;
-let notifEnabled = false;
+let soundEnabled = localStorage.getItem('dashboard_sound_enabled') === '1';
+let notifEnabled = (
+  localStorage.getItem('dashboard_notif_enabled') === '1' &&
+  typeof Notification !== 'undefined' &&
+  Notification.permission === 'granted'
+);
 let authToken = (new URLSearchParams(location.search).get('token')) || localStorage.getItem('dashboard_token') || '';
 if (authToken && (new URLSearchParams(location.search).get('token'))) {
   localStorage.setItem('dashboard_token', authToken);
@@ -2851,17 +2855,25 @@ function toggleNotifications() {
       if (p === 'granted') {
         notifEnabled = true;
         document.getElementById('notif-toggle').classList.add('active');
+        localStorage.setItem('dashboard_notif_enabled', '1');
+      } else {
+        // Permission denied or dismissed — record as off so we don't
+        // flip silently on next reload.
+        notifEnabled = false;
+        localStorage.setItem('dashboard_notif_enabled', '0');
       }
     });
   } else {
     notifEnabled = !notifEnabled;
     document.getElementById('notif-toggle').classList.toggle('active', notifEnabled);
+    localStorage.setItem('dashboard_notif_enabled', notifEnabled ? '1' : '0');
   }
 }
 
 function toggleSound() {
   soundEnabled = !soundEnabled;
   document.getElementById('sound-toggle').classList.toggle('active', soundEnabled);
+  localStorage.setItem('dashboard_sound_enabled', soundEnabled ? '1' : '0');
 }
 
 function notifyNewMessage(msg) {
@@ -4072,6 +4084,12 @@ function init() {
     document.getElementById('layout-select').value = currentLayout;
   }
   applyLayout();
+
+  // Restore notification/sound toggle UI from persisted state
+  const sndBtn = document.getElementById('sound-toggle');
+  if (sndBtn) sndBtn.classList.toggle('active', soundEnabled);
+  const ntfBtn = document.getElementById('notif-toggle');
+  if (ntfBtn) ntfBtn.classList.toggle('active', notifEnabled);
 
   // Restore density (F02)
   applyDensity();
