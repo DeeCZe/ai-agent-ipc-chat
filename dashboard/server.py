@@ -194,6 +194,64 @@ def find_pool_agents(pool_name):
     return []
 
 
+def pane_index_from(value):
+    """Extract numeric pane index from a pane reference.
+
+    Accepts plain integers ("3"), short tmux targets ("1.3"), or fully
+    qualified targets like "pool-agent:1.3". Returns None if no integer
+    pane index can be derived.
+    """
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    if ":" in s:
+        s = s.split(":", 1)[1]
+    if "." in s:
+        s = s.rsplit(".", 1)[1]
+    return int(s) if s.isdigit() else None
+
+
+def enrich_agents_with_registry(pool, name=None, registry=None):
+    """Merge registry agent info into pool['agents'] and attach pane_index.
+
+    Mutates the pool dict in place. Safe to call repeatedly. Falls back to
+    the legacy CC=>1 / CX=>2 mapping only when no usable pane comes from
+    pool-status or the registry, so existing two-agent pools keep working.
+    """
+    pool_name = name or pool.get("pool", "")
+    ipc_dir = pool.get("ipc_dir", "")
+    reg_agents = []
+    if registry is not None:
+        reg_agents = (registry or {}).get("agents") or []
+    elif ipc_dir and pool_name:
+        reg_path = resolve_registry_path(ipc_dir, pool_name)
+        if reg_path and os.path.isfile(reg_path):
+            try:
+                with open(reg_path) as f:
+                    reg_agents = (json.load(f).get("agents") or [])
+            except (json.JSONDecodeError, OSError):
+                reg_agents = []
+    reg_by_id = {a.get("id"): a for a in reg_agents if a.get("id")}
+    for a in pool.get("agents", []) or []:
+        ra = reg_by_id.get(a.get("id"))
+        if ra:
+            if not a.get("pane"):
+                a["pane"] = ra.get("pane", "")
+            if not a.get("type"):
+                a["type"] = ra.get("type", "")
+        idx = pane_index_from(a.get("pane"))
+        if idx is None:
+            aid = a.get("id")
+            if aid == "CC":
+                idx = 1
+            elif aid == "CX":
+                idx = 2
+        if idx is not None:
+            a["pane_index"] = idx
+
+
 def resolve_pane(pool_name, agent_id):
     """Resolve {pool, agent} to tmux pane target via registry. Returns "" on miss."""
     if not pool_name or not agent_id:
@@ -545,7 +603,10 @@ def index():
 
 @app.route("/api/pools")
 def api_pools():
-    return jsonify(get_pools())
+    pools = get_pools()
+    for p in pools:
+        enrich_agents_with_registry(p)
+    return jsonify(pools)
 
 
 @app.route("/api/pool/<name>")
@@ -562,15 +623,7 @@ def api_pool_detail(name):
                 pool["registry"] = json.load(f)
         except (json.JSONDecodeError, OSError):
             pool["registry"] = None
-    reg_agents = (pool.get("registry") or {}).get("agents") or []
-    reg_by_id = {a.get("id"): a for a in reg_agents if a.get("id")}
-    for a in pool.get("agents", []):
-        ra = reg_by_id.get(a.get("id"))
-        if ra:
-            if not a.get("pane"):
-                a["pane"] = ra.get("pane", "")
-            if not a.get("type"):
-                a["type"] = ra.get("type", "")
+    enrich_agents_with_registry(pool, name=name, registry=pool.get("registry"))
     return jsonify(pool)
 
 
@@ -1192,6 +1245,8 @@ def stream():
         while True:
             # Push pool status
             pools = get_pools(force=True)
+            for p in pools:
+                enrich_agents_with_registry(p)
             yield f"event: pools\ndata: {json.dumps(pools)}\n\n"
 
             # Push new messages from each pool's log

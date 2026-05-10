@@ -3116,8 +3116,19 @@ function updateTerminalSelectors() {
     let opts = '<option value="">Select agent...</option>';
     pools.forEach(p => {
       (p.agents || []).forEach(a => {
-        const pane = a.pane || (a.id === 'CC' ? '1' : a.id === 'CX' ? '2' : '1');
-        const val = `${p.session}|${pane}`;
+        // Prefer the explicit pane_index from the backend. Fall back to
+        // extracting it from a full tmux pane string ("pool-x:1.3" -> 3),
+        // then to the legacy CC=>1 / CX=>2 mapping for old two-agent pools.
+        let paneIdx = a.pane_index;
+        if (paneIdx == null && a.pane) {
+          const m = String(a.pane).match(/(\d+)$/);
+          if (m) paneIdx = parseInt(m[1], 10);
+        }
+        if (paneIdx == null) {
+          paneIdx = a.id === 'CC' ? 1 : a.id === 'CX' ? 2 : null;
+        }
+        if (paneIdx == null) return;
+        const val = `${p.session}|${paneIdx}`;
         const label = `${p.pool} / ${a.id}`;
         opts += `<option value="${esc(val)}">${esc(label)}</option>`;
       });
@@ -4024,10 +4035,19 @@ async function captureAndShare(termId) {
   }
   const ownerPool = pools.find(p => p.session === state.session);
   if (!ownerPool) { toast('Pool not found for terminal', 'error'); return; }
-  // Resolve agent id from pane index
+  // Resolve agent id from pane index. state.pane is the integer index used
+  // in the WebSocket URL; agent.pane may be either a bare index or a full
+  // tmux target ("pool-foo:1.3"), so prefer agent.pane_index when present.
   const paneStr = String(state.pane);
-  const agent = (ownerPool.agents || []).find(a => String(a.pane || '') === paneStr);
-  const agentId = agent ? agent.id : (paneStr === '1' ? 'CC' : 'CX');
+  const agent = (ownerPool.agents || []).find(a => {
+    if (a.pane_index != null && String(a.pane_index) === paneStr) return true;
+    const tail = a.pane ? String(a.pane).match(/(\d+)$/) : null;
+    return tail ? tail[1] === paneStr : false;
+  });
+  const agentId = agent
+    ? agent.id
+    : (paneStr === '1' ? 'CC' : paneStr === '2' ? 'CX' : '');
+  if (!agentId) { toast('Cannot resolve agent for pane', 'error'); return; }
   try {
     const res = await apiPost('/api/pane/capture', { pool: ownerPool.pool, agent: agentId, share: true });
     const data = await res.json().catch(() => ({}));
