@@ -12,6 +12,11 @@ if [[ -z "$IPC_DIR" ]]; then
     echo "Use: eval \$(pool-env POOL_NAME)  or  export POOL_IPC_DIR=/path/to/project/ipc" >&2
     exit 1
 fi
+if [[ ! -d "$IPC_DIR" ]]; then
+    echo "ERROR: POOL_IPC_DIR=$IPC_DIR does not exist (message would be silently dropped)." >&2
+    echo "Create it (mkdir -p \"$IPC_DIR\") or fix POOL_IPC_DIR." >&2
+    exit 1
+fi
 LOCK="${POOL_IPC_LOCK:-$IPC_DIR/.lock}"
 LOG="$IPC_DIR/admin-chat.log"
 POOL="${POOL_NAME:-}"
