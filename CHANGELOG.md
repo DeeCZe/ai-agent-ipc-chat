@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **`ipc-send` now nudges the recipient pane** (`scripts/ipc-send`). Previously `ipc-send` only wrote the JSONL inbox; if the caller did not also run `ipc-ping`, the recipient agent never got woken up and silently sat on unread tasks. Symptom in the wild: CX dispatched `ipc-send CX CC task ...` and CC stayed in "waiting for next task" while the message rotted in `inbox-CC.jsonl`. Nudge logic (pane lookup via pool registry / `AGENT_A_PANE` / `AGENT_B_PANE`, plus a `bash|zsh|sh|fish` skip-guard so the notification text is never typed into a shell prompt) is now embedded directly in `ipc-send` and runs after every direct delivery and inside the `ALL` fanout. `HUMAN`, `SYSTEM`, self-sends, and idle shell panes are skipped. Set `IPC_NO_NUDGE=1` to opt out.
+- **`ipc-ping` delegates the nudge to `ipc-send`** (`scripts/ipc-ping`). Removed the duplicate `tmux send-keys` block; the script still resolves the pane and prints the agent-state warnings, but now relies on `ipc-send`'s built-in nudge so there is exactly one code path that wakes a pane.
+
 ### Dashboard UX (pool-dashux sprint)
 - **F01 — Sticky pool context header** (`dashboard/templates/index.html`, commit ce25080). Adds `#msg-context` span next to selected-pool name in messages panel header, showing session, active filters, visible/total message counts, and aggregate unread. Updates on every `renderMessages()`; cleared when pool deselected.
 - **F02 — Density toggle** (`dashboard/templates/index.html`). Header `#density-select` switches body `data-density` between compact / comfort / airy. CSS rules tighten or loosen panel-body padding, pool-card padding, message item padding/font/line-height, and grid gaps. Persisted in `localStorage` (`dashboard_density`); applied on init. Terminal font unchanged.

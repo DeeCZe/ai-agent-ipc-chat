@@ -64,6 +64,57 @@ deliver_to() {
     ) 200>"$LOCK" 2>/dev/null || printf '%s\n' "$JSON" >> "$inbox" 2>/dev/null || true
 }
 
+# Resolve recipient's tmux pane via pool registry (with fallback to legacy env vars).
+lookup_pane() {
+    local recipient="$1"
+    local reg=""
+    if [[ -n "$POOL" && -f "$IPC_DIR/pool-${POOL}.json" ]]; then
+        reg="$IPC_DIR/pool-${POOL}.json"
+    elif [[ -f "$IPC_DIR/pool.json" ]]; then
+        reg="$IPC_DIR/pool.json"
+    fi
+    if [[ -n "$reg" ]] && command -v jq >/dev/null 2>&1; then
+        local pane
+        pane=$(jq -r --arg id "$recipient" '.agents[] | select((.id|ascii_upcase) == ($id|ascii_upcase)) | .pane' "$reg" 2>/dev/null | head -1)
+        if [[ -n "$pane" && "$pane" != "null" ]]; then
+            printf '%s' "$pane"
+            return 0
+        fi
+    fi
+    case "$recipient" in
+        CC) printf '%s' "${AGENT_A_PANE:-}" ;;
+        CX) printf '%s' "${AGENT_B_PANE:-}" ;;
+        *) printf '' ;;
+    esac
+}
+
+# Wake the recipient's TUI pane so the agent reads its inbox. Skipped for HUMAN
+# (no agent pane), self-sends, and panes sitting at a shell prompt — sending
+# "Mas novou zpravu..." into bash/zsh would execute as a shell command.
+nudge_pane() {
+    local recipient="$1"
+    [[ "$recipient" == "HUMAN" ]] && return 0
+    [[ "$recipient" == "SYSTEM" ]] && return 0
+    [[ "$recipient" == "$FROM" ]] && return 0
+    [[ "${IPC_NO_NUDGE:-}" == "1" ]] && return 0
+
+    local pane
+    pane=$(lookup_pane "$recipient")
+    [[ -z "$pane" ]] && return 0
+    tmux list-panes -t "$pane" >/dev/null 2>&1 || return 0
+
+    local cmd
+    cmd=$(tmux display-message -t "$pane" -p '#{pane_current_command}' 2>/dev/null || echo "")
+    case "$cmd" in
+        bash|zsh|sh|fish|""|tmux) return 0 ;;
+    esac
+
+    local notif="Mas novou zpravu od ${FROM}${POOL:+ [pool:$POOL]}. Spust: ipc-read ${recipient}"
+    tmux send-keys -t "$pane" -l "$notif" 2>/dev/null || true
+    sleep 0.3
+    tmux send-keys -t "$pane" Enter 2>/dev/null || true
+}
+
 # Resolve agent list for ALL fanout from pool registry; fallback legacy CC/CX/CCM.
 resolve_all_recipients() {
     local reg=""
@@ -91,9 +142,11 @@ if [[ "$TO" == "ALL" ]]; then
         [[ -z "$recipient" ]] && continue
         [[ "$recipient" == "$FROM" ]] && continue
         deliver_to "$recipient"
+        nudge_pane "$recipient"
     done < <(resolve_all_recipients)
 else
     deliver_to "$TO"
+    nudge_pane "$TO"
 fi
 
 # Log to admin chat (include pool if set)
