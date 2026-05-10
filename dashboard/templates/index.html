@@ -3262,7 +3262,7 @@ async function loadTemplateChips() {
   const wrap = document.getElementById('composer-templates');
   if (!wrap) return;
   try {
-    const r = await fetch('/api/templates');
+    const r = await apiFetch('/api/templates');
     if (!r.ok) return;
     const list = await r.json();
     composerTemplates = Array.isArray(list) ? list : [];
@@ -3315,7 +3315,7 @@ async function _refreshAuditInto(bodyId, poolInputId, actionInputId) {
   if (action) params.set('action', action);
   params.set('limit', '300');
   try {
-    const r = await fetch('/api/audit?' + params.toString());
+    const r = await apiFetch('/api/audit?' + params.toString());
     if (!r.ok) { body.innerHTML = '<div class="empty-state">Audit unavailable</div>'; return; }
     const data = await r.json();
     const entries = data.entries || [];
@@ -3362,7 +3362,7 @@ async function refreshStuck(poolName) {
   const el = document.getElementById('stuck-panel');
   if (!el) return;
   try {
-    const r = await fetch(`/api/pool/${encodeURIComponent(poolName)}/stuck`);
+    const r = await apiFetch(`/api/pool/${encodeURIComponent(poolName)}/stuck`);
     if (!r.ok) { el.style.display = 'none'; return; }
     const data = await r.json();
     const warnings = data.warnings || [];
@@ -3392,7 +3392,7 @@ async function refreshStuck(poolName) {
 
 async function refreshHealth() {
   try {
-    const r = await fetch('/api/health');
+    const r = await apiFetch('/api/health');
     if (!r.ok) return;
     _healthCache = await r.json();
     paintHealthFromCache();
