@@ -2850,6 +2850,17 @@ function updateMsgFilterPools() {
 //  NOTIFICATIONS
 // ============================================================
 function toggleNotifications() {
+  if (typeof Notification === 'undefined') {
+    // Some webviews / restricted browsers don't expose the Notification API.
+    // Reading Notification.permission or calling requestPermission() would
+    // throw ReferenceError, so bail out with a visible signal instead.
+    toast('Notifications unavailable in this browser', 'error');
+    notifEnabled = false;
+    localStorage.setItem('dashboard_notif_enabled', '0');
+    const btn = document.getElementById('notif-toggle');
+    if (btn) btn.classList.remove('active');
+    return;
+  }
   if (!notifEnabled && Notification.permission !== 'granted') {
     Notification.requestPermission().then(p => {
       if (p === 'granted') {
