@@ -727,6 +727,123 @@ body {
 .btn-success:hover { background: rgba(63,185,80,0.12); border-color: var(--green); }
 .btn-sm { padding: 3px 10px; font-size: 11px; }
 
+/* ============= WORK LENS DRAWER ============= */
+.work-lens-drawer {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.5);
+  z-index: 220;
+  justify-content: flex-end;
+}
+.work-lens-drawer.active { display: flex; }
+.work-lens-panel {
+  width: min(560px, 95vw);
+  height: 100vh;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  box-shadow: -16px 0 48px rgba(0,0,0,0.4);
+}
+.lens-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.lens-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  align-items: center;
+}
+.lens-meta code { font-family: var(--mono); }
+.lens-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lens-section h4 {
+  margin: 0 0 6px 0;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.lens-pane-tail,
+.lens-git {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.4;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 0;
+  white-space: pre;
+  overflow: auto;
+  max-height: 280px;
+}
+.lens-git { max-height: 180px; }
+.lens-test {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  word-break: break-all;
+}
+.lens-ipc {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lens-ipc li {
+  font-size: 11px;
+  font-family: var(--mono);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  white-space: pre-wrap;
+}
+.lens-footer {
+  display: flex;
+  gap: 6px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  justify-content: flex-end;
+}
+.lens-stale-badge {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+}
+.lens-stale-badge.stale-active { color: var(--green, #3fb950); }
+.lens-stale-badge.stale-stale { color: var(--yellow, #d29922); }
+.lens-stale-badge.stale-frozen { color: var(--red, #f85149); }
+.lens-stale-badge.stale-unknown { color: var(--muted); }
+.lens-fetched { font-size: 10px; color: var(--muted); margin-left: auto; }
+
 /* ============= MODALS ============= */
 .modal-overlay {
   display: none;
@@ -1574,6 +1691,51 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
   </div>
 </div>
 
+<!-- ============= WORK LENS DRAWER ============= -->
+<div class="work-lens-drawer" id="work-lens-drawer" onclick="if(event.target===this)closeWorkLens()">
+  <div class="work-lens-panel">
+    <div class="lens-header">
+      <div style="display:flex; flex-direction:column; gap:2px">
+        <h3 style="margin:0; font-size:14px">Work Lens — <span id="lens-agent-label">—</span></h3>
+        <div class="lens-meta">
+          <span>pane <code id="lens-pane">—</code></span>
+          <span>cwd <code id="lens-cwd">—</code></span>
+          <span class="lens-stale-badge stale-unknown" id="lens-stale">unknown</span>
+          <span class="lens-fetched" id="lens-fetched"></span>
+        </div>
+      </div>
+      <div style="display:flex; gap:6px; align-items:center">
+        <button class="btn btn-sm" onclick="refreshWorkLens()" title="Refresh now">↻</button>
+        <button class="btn btn-sm" onclick="closeWorkLens()">×</button>
+      </div>
+    </div>
+    <div class="lens-body">
+      <section class="lens-section">
+        <h4>Pane tail</h4>
+        <pre class="lens-pane-tail" id="lens-pane-tail">(loading…)</pre>
+      </section>
+      <section class="lens-section">
+        <h4>Git delta</h4>
+        <pre class="lens-git" id="lens-git">cwd unavailable</pre>
+      </section>
+      <section class="lens-section">
+        <h4>Last test command</h4>
+        <div class="lens-test" id="lens-test">none</div>
+      </section>
+      <section class="lens-section">
+        <h4>Recent IPC</h4>
+        <ul class="lens-ipc" id="lens-ipc"><li class="empty-state">(loading…)</li></ul>
+      </section>
+    </div>
+    <div class="lens-footer">
+      <button class="btn btn-sm" disabled title="Step 4 will wire intervention">Retry</button>
+      <button class="btn btn-sm" disabled title="Step 4 will wire intervention">Skip</button>
+      <button class="btn btn-sm btn-danger" disabled title="Step 4 will wire intervention">Abort</button>
+      <button class="btn btn-sm btn-primary" disabled title="Step 4 will wire intervention">Re-prompt</button>
+    </div>
+  </div>
+</div>
+
 <!-- ============= REMOVE AGENT MODAL ============= -->
 <div class="modal-overlay" id="remove-agent-modal">
   <div class="modal">
@@ -2285,6 +2447,7 @@ function renderDetail() {
                   <option value="2">2 · auto</option>
                   <option value="3">3 · full</option>
                 </select>
+                <button class="card-action-btn agent-lens-btn" title="Open Work Lens drawer for this agent" onclick="event.stopPropagation(); openWorkLens('${escAttr(p.pool)}','${escAttr(a.id)}')">Lens</button>
                 <button class="card-action-btn" title="Restart this agent's pane" onclick="event.stopPropagation(); doRestartAgent('${escAttr(p.session)}','${escAttr(p.pool)}','${escAttr(a.id)}')">Restart</button>
               </div>
             </div>
@@ -3352,6 +3515,95 @@ function openAuditModal() {
 function closeAuditModal() {
   document.getElementById('audit-modal').classList.remove('active');
 }
+
+// ============================================================
+//  WORK LENS DRAWER (docs/plans/2026-05-11-work-lens-intervention.md)
+// ============================================================
+let _workLensState = { pool: null, agent: null, timer: null };
+
+function openWorkLens(pool, agent) {
+  if (!pool || !agent) return;
+  _workLensState.pool = pool;
+  _workLensState.agent = agent;
+  document.getElementById('lens-agent-label').textContent = `${pool} / ${agent}`;
+  document.getElementById('lens-pane').textContent = '—';
+  document.getElementById('lens-cwd').textContent = '—';
+  document.getElementById('lens-pane-tail').textContent = '(loading…)';
+  document.getElementById('lens-git').textContent = 'cwd unavailable';
+  document.getElementById('lens-test').textContent = 'none';
+  document.getElementById('lens-ipc').innerHTML = '<li class="empty-state">(loading…)</li>';
+  document.getElementById('lens-stale').textContent = 'unknown';
+  document.getElementById('lens-stale').className = 'lens-stale-badge stale-unknown';
+  document.getElementById('lens-fetched').textContent = '';
+  document.getElementById('work-lens-drawer').classList.add('active');
+  refreshWorkLens();
+  if (_workLensState.timer) clearInterval(_workLensState.timer);
+  _workLensState.timer = setInterval(refreshWorkLens, 10000);
+}
+
+function closeWorkLens() {
+  document.getElementById('work-lens-drawer').classList.remove('active');
+  if (_workLensState.timer) {
+    clearInterval(_workLensState.timer);
+    _workLensState.timer = null;
+  }
+  _workLensState.pool = null;
+  _workLensState.agent = null;
+}
+
+async function refreshWorkLens() {
+  const { pool, agent } = _workLensState;
+  if (!pool || !agent) return;
+  const url = `/api/pool/${encodeURIComponent(pool)}/agent/${encodeURIComponent(agent)}/work-context`;
+  try {
+    const r = await apiFetch(url);
+    if (!r.ok) {
+      const errBody = await r.json().catch(() => ({}));
+      document.getElementById('lens-pane-tail').textContent =
+        'Error: ' + (errBody.error || r.status);
+      return;
+    }
+    const data = await r.json();
+    document.getElementById('lens-pane').textContent = data.pane || '—';
+    document.getElementById('lens-cwd').textContent = data.cwd || 'cwd unknown';
+    document.getElementById('lens-pane-tail').textContent =
+      data.pane_tail || '(empty pane)';
+    if (data.git_status || data.git_diff_stat) {
+      document.getElementById('lens-git').textContent =
+        [data.git_status || '', data.git_diff_stat || ''].filter(Boolean).join('\n');
+    } else {
+      document.getElementById('lens-git').textContent = 'cwd unavailable';
+    }
+    document.getElementById('lens-test').textContent =
+      data.last_test_command || 'none';
+    const ipcList = document.getElementById('lens-ipc');
+    const items = data.recent_ipc || [];
+    if (!items.length) {
+      ipcList.innerHTML = '<li class="empty-state">(no recent IPC)</li>';
+    } else {
+      ipcList.innerHTML = items
+        .map(it => {
+          const ts = (it.ts || '').replace('T', ' ').slice(0, 19);
+          const body = (it.body || '');
+          const trimmed = body.length > 200 ? body.slice(0, 197) + '…' : body;
+          return `<li>${esc(ts)} | ${esc(it.from || '?')} → ${esc(it.type || '?')}: ${esc(trimmed)}</li>`;
+        })
+        .join('');
+    }
+    const stale = data.stale || 'unknown';
+    const badge = document.getElementById('lens-stale');
+    badge.textContent = stale;
+    badge.className = 'lens-stale-badge stale-' + stale;
+    document.getElementById('lens-fetched').textContent =
+      'fetched ' + (data.fetched_at || '');
+  } catch (e) {
+    if (e.message !== 'Unauthorized') {
+      document.getElementById('lens-pane-tail').textContent =
+        'Error: ' + (e.message || e);
+    }
+  }
+}
+
 async function refreshAuditModal() {
   await _refreshAuditInto('audit-modal-body', 'audit-modal-pool', 'audit-modal-action');
 }
@@ -3972,6 +4224,9 @@ function confirmResolve(value) {
 // ============================================================
 function closeAllModals() {
   document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('active'));
+  if (document.getElementById('work-lens-drawer')?.classList.contains('active')) {
+    closeWorkLens();
+  }
 }
 
 // ============================================================
