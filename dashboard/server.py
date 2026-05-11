@@ -4,10 +4,12 @@
 Usage: python3 server.py [--port 18793] [--host 127.0.0.1] [--token SECRET]
 """
 
+import datetime
 import hmac
 import ipaddress
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -271,6 +273,99 @@ def resolve_pane(pool_name, agent_id):
     if not agent:
         return ""
     return agent.get("pane", "") or ""
+
+
+# --- Work Lens helpers (docs/plans/2026-05-11-work-lens-intervention.md) ---
+
+_ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+
+_TEST_CMD_RE = re.compile(
+    r"\b(pytest|npm test|node --test|python3 -m unittest|cargo test|go test)\b"
+)
+
+
+def strip_ansi(text):
+    """Return text with ANSI escape sequences removed."""
+    if not text:
+        return ""
+    return _ANSI_RE.sub("", text)
+
+
+def read_recent_ipc(ipc_dir, agent, limit=10):
+    """Peek the last `limit` IPC messages for `agent` from its inbox.
+
+    Reads `inbox-<agent>.jsonl`, parses each line as JSON, filters to
+    entries addressed to this agent (or untargeted), and returns the
+    most recent ones as plain dicts. Never ACKs and never raises.
+    """
+    if not ipc_dir or not agent:
+        return []
+    inbox = os.path.join(ipc_dir, f"inbox-{agent}.jsonl")
+    if not os.path.isfile(inbox):
+        return []
+    out = []
+    try:
+        with open(inbox, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                to = rec.get("to")
+                if to and to != agent and to != "ALL":
+                    continue
+                out.append({
+                    "ts": rec.get("ts", ""),
+                    "from": rec.get("from", ""),
+                    "type": rec.get("type", ""),
+                    "body": rec.get("body", ""),
+                })
+    except OSError:
+        return []
+    return out[-limit:]
+
+
+def detect_last_test_cmd(pane_tail):
+    """Return the most recent line in pane_tail mentioning a test runner."""
+    if not pane_tail:
+        return None
+    last = None
+    for line in pane_tail.splitlines():
+        if _TEST_CMD_RE.search(line):
+            last = line.strip()
+    return last
+
+
+def compute_stale_state(recent_ipc, active_secs=300, stale_secs=900):
+    """Classify agent state from newest IPC timestamp.
+
+    < active_secs -> "active", < stale_secs -> "stale", else "frozen".
+    Returns "frozen" when no parseable timestamp is available.
+    """
+    if not recent_ipc:
+        return "frozen"
+    last_ts = (recent_ipc[-1] or {}).get("ts") or ""
+    if not last_ts:
+        return "frozen"
+    try:
+        ts = last_ts.replace("Z", "+00:00") if last_ts.endswith("Z") else last_ts
+        dt = datetime.datetime.fromisoformat(ts)
+    except ValueError:
+        return "frozen"
+    now = (
+        datetime.datetime.now(dt.tzinfo)
+        if dt.tzinfo is not None
+        else datetime.datetime.utcnow()
+    )
+    age = (now - dt).total_seconds()
+    if age < active_secs:
+        return "active"
+    if age < stale_secs:
+        return "stale"
+    return "frozen"
 
 
 def make_pool_env(pool_name):
@@ -841,6 +936,53 @@ def api_pool_diagnostics(name):
         out["panes"][agent_id] = {"pane": pane, "exists": exists}
 
     return jsonify(out)
+
+
+@app.route("/api/pool/<pool>/agent/<agent>/work-context")
+def api_pool_agent_work_context(pool, agent):
+    """Work Lens: aggregate pane tail, recent IPC, last test cmd, stale state.
+
+    See docs/plans/2026-05-11-work-lens-intervention.md. v1 surfaces cwd as
+    null (registry has no cwd yet), so git_status and git_diff_stat are
+    also null; the JSON shape stays stable for the follow-up slice.
+    """
+    p = find_pool(pool)
+    if not p:
+        return jsonify({"error": "Pool not found"}), 404
+    pane = resolve_pane(pool, agent)
+    if not pane:
+        return jsonify({"error": "Agent not found"}), 404
+    ipc_dir = p.get("ipc_dir", "") or ""
+
+    raw_tail = ""
+    try:
+        r = subprocess.run(
+            ["tmux", "capture-pane", "-p", "-S", "-120", "-t", pane],
+            timeout=5, capture_output=True, text=True,
+        )
+        if r.returncode == 0:
+            raw_tail = r.stdout or ""
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
+        raw_tail = ""
+    pane_tail = strip_ansi(raw_tail)
+
+    recent_ipc = read_recent_ipc(ipc_dir, agent, limit=10)
+    last_test = detect_last_test_cmd(pane_tail)
+    stale = compute_stale_state(recent_ipc)
+
+    return jsonify({
+        "pool": pool,
+        "agent": agent,
+        "pane": pane,
+        "cwd": None,
+        "pane_tail": pane_tail,
+        "git_status": None,
+        "git_diff_stat": None,
+        "recent_ipc": recent_ipc,
+        "last_test_command": last_test,
+        "stale": stale,
+        "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z",
+    })
 
 
 DASHBOARD_TEMPLATES = [
