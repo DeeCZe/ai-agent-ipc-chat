@@ -843,6 +843,29 @@ body {
 .lens-stale-badge.stale-frozen { color: var(--red, #f85149); }
 .lens-stale-badge.stale-unknown { color: var(--muted); }
 .lens-fetched { font-size: 10px; color: var(--muted); margin-left: auto; }
+.lens-stale-legend { font-size: 10px; color: var(--muted); }
+
+.agent-stale-dot {
+  font-size: 12px;
+  line-height: 1;
+  display: inline-block;
+  width: 12px;
+  text-align: center;
+  cursor: help;
+}
+.agent-stale-dot.stale-active { color: var(--green, #3fb950); }
+.agent-stale-dot.stale-stale { color: var(--yellow, #d29922); }
+.agent-stale-dot.stale-frozen { color: var(--red, #f85149); }
+.agent-stale-dot.stale-unknown { color: var(--muted); }
+
+.lens-banner {
+  border: 1px dashed var(--border);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
 
 /* ============= MODALS ============= */
 .modal-overlay {
@@ -1700,7 +1723,8 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
         <div class="lens-meta">
           <span>pane <code id="lens-pane">—</code></span>
           <span>cwd <code id="lens-cwd">—</code></span>
-          <span class="lens-stale-badge stale-unknown" id="lens-stale">unknown</span>
+          <span class="lens-stale-badge stale-unknown" id="lens-stale" title="active <5 min, stale <15 min, frozen older">unknown</span>
+          <span class="lens-stale-legend">active &lt;5 m · stale &lt;15 m · frozen older</span>
           <span class="lens-fetched" id="lens-fetched"></span>
         </div>
       </div>
@@ -2394,6 +2418,7 @@ async function selectPool(poolName, session) {
     poolDetail = data;
     renderDetail();
     refreshStuck(poolName);
+    refreshPoolAgentStales(poolName);
 
     // Load messages for pool
     try {
@@ -2486,7 +2511,8 @@ function renderDetail() {
                   <option value="2">2 · auto</option>
                   <option value="3">3 · full</option>
                 </select>
-                <button class="card-action-btn agent-lens-btn" title="Open Work Lens drawer for this agent" onclick="event.stopPropagation(); openWorkLens('${escAttr(p.pool)}','${escAttr(a.id)}')">Lens</button>
+                <span class="agent-stale-dot stale-unknown" id="agent-stale-${escAttr(p.pool)}-${escAttr(a.id)}" title="Activity state (probed via Work Lens)">●</span>
+                <button class="card-action-btn agent-lens-btn" data-pool="${escAttr(p.pool)}" data-agent="${escAttr(a.id)}" title="Open Work Lens drawer for this agent" onclick="event.stopPropagation(); openWorkLens('${escAttr(p.pool)}','${escAttr(a.id)}')">Lens</button>
                 <button class="card-action-btn" title="Restart this agent's pane" onclick="event.stopPropagation(); doRestartAgent('${escAttr(p.session)}','${escAttr(p.pool)}','${escAttr(a.id)}')">Restart</button>
               </div>
             </div>
@@ -3599,20 +3625,32 @@ async function refreshWorkLens() {
     const r = await apiFetch(url);
     if (!r.ok) {
       const errBody = await r.json().catch(() => ({}));
-      document.getElementById('lens-pane-tail').textContent =
-        'Error: ' + (errBody.error || r.status);
+      const msg = errBody.error || `HTTP ${r.status}`;
+      document.getElementById('lens-pane-tail').textContent = 'Error: ' + msg;
+      toast('Work Lens fetch failed: ' + msg, 'error');
       return;
     }
     const data = await r.json();
     document.getElementById('lens-pane').textContent = data.pane || '—';
     document.getElementById('lens-cwd').textContent = data.cwd || 'cwd unknown';
-    document.getElementById('lens-pane-tail').textContent =
-      data.pane_tail || '(empty pane)';
-    if (data.git_status || data.git_diff_stat) {
-      document.getElementById('lens-git').textContent =
-        [data.git_status || '', data.git_diff_stat || ''].filter(Boolean).join('\n');
+    const paneEl = document.getElementById('lens-pane-tail');
+    if (data.pane_tail && data.pane_tail.trim()) {
+      paneEl.textContent = data.pane_tail;
+      paneEl.classList.remove('lens-banner');
     } else {
-      document.getElementById('lens-git').textContent = 'cwd unavailable';
+      paneEl.textContent = 'no pane output available';
+      paneEl.classList.add('lens-banner');
+    }
+    const gitEl = document.getElementById('lens-git');
+    if (data.git_status || data.git_diff_stat) {
+      gitEl.textContent =
+        [data.git_status || '', data.git_diff_stat || ''].filter(Boolean).join('\n');
+      gitEl.classList.remove('lens-banner');
+    } else {
+      gitEl.textContent = data.cwd
+        ? 'no git changes'
+        : 'cwd unknown — git delta unavailable';
+      gitEl.classList.add('lens-banner');
     }
     document.getElementById('lens-test').textContent =
       data.last_test_command || 'none';
@@ -3641,8 +3679,57 @@ async function refreshWorkLens() {
     if (e.message !== 'Unauthorized') {
       document.getElementById('lens-pane-tail').textContent =
         'Error: ' + (e.message || e);
+      toast('Work Lens fetch error: ' + (e.message || e), 'error');
     }
   }
+}
+
+// Per-agent stale probes for pool detail rows. Cache TTL 30 s; cap 5
+// agents per pool to keep the request burst small.
+const _agentStaleCache = {};
+
+function paintAgentStaleDot(pool, agent, state) {
+  const el = document.getElementById(`agent-stale-${pool}-${agent}`);
+  if (!el) return;
+  el.classList.remove('stale-active', 'stale-stale', 'stale-frozen', 'stale-unknown');
+  el.classList.add('stale-' + (state || 'unknown'));
+  el.setAttribute('title', `Activity: ${state || 'unknown'} (active <5m, stale <15m, frozen older)`);
+}
+
+async function probeAgentStale(pool, agent) {
+  try {
+    const r = await apiFetch(
+      `/api/pool/${encodeURIComponent(pool)}/agent/${encodeURIComponent(agent)}/work-context`
+    );
+    if (!r.ok) {
+      paintAgentStaleDot(pool, agent, 'unknown');
+      return;
+    }
+    const data = await r.json();
+    const state = data.stale || 'unknown';
+    if (!_agentStaleCache[pool]) _agentStaleCache[pool] = {};
+    _agentStaleCache[pool][agent] = { state, ts: Date.now() };
+    paintAgentStaleDot(pool, agent, state);
+  } catch (e) {
+    // silent — keep the dot at its previous color
+  }
+}
+
+function refreshPoolAgentStales(poolName) {
+  const p = pools.find(x => x.pool === poolName);
+  if (!p) return;
+  const agents = (p.agents || []).slice(0, 5);
+  const cache = _agentStaleCache[poolName] || {};
+  const now = Date.now();
+  agents.forEach(a => {
+    const aid = a.id;
+    if (!aid) return;
+    const cached = cache[aid];
+    if (cached) paintAgentStaleDot(poolName, aid, cached.state);
+    if (!cached || now - cached.ts > 30000) {
+      probeAgentStale(poolName, aid);
+    }
+  });
 }
 
 // ============================================================
@@ -4595,6 +4682,21 @@ function init() {
     if (!inEditable && (e.key === 'j' || e.key === 'k') && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       moveSelectedMessage(e.key === 'j' ? 1 : -1);
+    }
+    // Work Lens: 'l' opens Lens for focused / first agent of selected pool
+    if (!inEditable && e.key === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      const focused = document.activeElement;
+      if (focused && focused.classList && focused.classList.contains('agent-lens-btn')) {
+        e.preventDefault();
+        focused.click();
+        return;
+      }
+      if (selectedPool) {
+        const btn = document.querySelector(
+          `.agent-lens-btn[data-pool="${CSS.escape(selectedPool)}"]`
+        );
+        if (btn) { e.preventDefault(); btn.click(); return; }
+      }
     }
     // Ctrl+1 / Ctrl+2 → focus terminals (dual mode preferred, else single)
     if ((e.ctrlKey || e.metaKey) && (e.key === '1' || e.key === '2') && !e.shiftKey) {
