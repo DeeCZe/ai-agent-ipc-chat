@@ -1728,10 +1728,49 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
       </section>
     </div>
     <div class="lens-footer">
-      <button class="btn btn-sm" disabled title="Step 4 will wire intervention">Retry</button>
-      <button class="btn btn-sm" disabled title="Step 4 will wire intervention">Skip</button>
-      <button class="btn btn-sm btn-danger" disabled title="Step 4 will wire intervention">Abort</button>
-      <button class="btn btn-sm btn-primary" disabled title="Step 4 will wire intervention">Re-prompt</button>
+      <button class="btn btn-sm" onclick="openInterventionModal('retry')" title="Re-send newest pending task">Retry</button>
+      <button class="btn btn-sm" onclick="openInterventionModal('skip')" title="Mark current task as skipped">Skip</button>
+      <button class="btn btn-sm btn-danger" onclick="openInterventionModal('abort')" title="Send Ctrl+C twice to agent pane">Abort</button>
+      <button class="btn btn-sm btn-primary" onclick="openInterventionModal('reprompt')" title="Send a fresh message to the agent">Re-prompt</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============= INTERVENTION MODAL ============= -->
+<div class="modal-overlay" id="intervention-modal" onclick="if(event.target===this)closeInterventionModal()">
+  <div class="modal" style="width:min(560px, 95vw); max-height:88vh; display:flex; flex-direction:column">
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
+      <h3 style="margin:0; font-size:14px">Intervention: <span id="iv-action-label">—</span></h3>
+      <button class="btn btn-sm" onclick="closeInterventionModal()">×</button>
+    </div>
+    <div style="margin-top:8px; font-size:11px; color:var(--muted)">
+      Target: <code id="iv-target">—</code>
+    </div>
+    <div id="iv-abort-preview" style="display:none; margin-top:12px">
+      <div style="font-size:11px; color:var(--muted); margin-bottom:4px">Pane tail (last 30 lines)</div>
+      <pre id="iv-abort-pane-tail" class="lens-pane-tail" style="max-height:180px"></pre>
+    </div>
+    <div style="margin-top:12px">
+      <label for="iv-reason" style="font-size:11px; color:var(--muted)">Reason (max 500)</label>
+      <textarea id="iv-reason" maxlength="500" rows="3" class="modal-input" placeholder="Why this intervention?" oninput="updateInterventionState()"></textarea>
+      <div style="font-size:10px; color:var(--muted); text-align:right">
+        <span id="iv-reason-count">0</span>/500
+      </div>
+    </div>
+    <div id="iv-prompt-wrap" style="display:none; margin-top:8px">
+      <label for="iv-prompt" style="font-size:11px; color:var(--muted)">Prompt (sent to agent)</label>
+      <textarea id="iv-prompt" rows="4" class="modal-input" placeholder="Message body for the agent" oninput="updateInterventionState()"></textarea>
+    </div>
+    <div id="iv-abort-confirm-wrap" style="display:none; margin-top:8px">
+      <label style="font-size:11px; display:flex; align-items:center; gap:6px">
+        <input type="checkbox" id="iv-abort-confirm" onchange="updateInterventionState()">
+        Yes, send Ctrl+C twice to this agent's pane.
+      </label>
+    </div>
+    <div id="iv-error" class="empty-state" style="display:none; color:var(--red,#f85149); margin-top:8px"></div>
+    <div class="modal-actions" style="margin-top:12px">
+      <button class="btn" onclick="closeInterventionModal()">Cancel</button>
+      <button class="btn btn-primary" id="iv-submit" disabled onclick="submitIntervention()">Send</button>
     </div>
   </div>
 </div>
@@ -3519,7 +3558,7 @@ function closeAuditModal() {
 // ============================================================
 //  WORK LENS DRAWER (docs/plans/2026-05-11-work-lens-intervention.md)
 // ============================================================
-let _workLensState = { pool: null, agent: null, timer: null };
+let _workLensState = { pool: null, agent: null, timer: null, lastData: null };
 
 function openWorkLens(pool, agent) {
   if (!pool || !agent) return;
@@ -3549,6 +3588,7 @@ function closeWorkLens() {
   }
   _workLensState.pool = null;
   _workLensState.agent = null;
+  _workLensState.lastData = null;
 }
 
 async function refreshWorkLens() {
@@ -3596,11 +3636,127 @@ async function refreshWorkLens() {
     badge.className = 'lens-stale-badge stale-' + stale;
     document.getElementById('lens-fetched').textContent =
       'fetched ' + (data.fetched_at || '');
+    _workLensState.lastData = data;
   } catch (e) {
     if (e.message !== 'Unauthorized') {
       document.getElementById('lens-pane-tail').textContent =
         'Error: ' + (e.message || e);
     }
+  }
+}
+
+// ============================================================
+//  INTERVENTION MODAL (Work Lens step 4)
+// ============================================================
+let _interventionState = { action: null };
+
+function openInterventionModal(action) {
+  const { pool, agent, lastData } = _workLensState;
+  if (!pool || !agent) {
+    toast('Open Work Lens first', 'error');
+    return;
+  }
+  _interventionState.action = action;
+  document.getElementById('iv-action-label').textContent = action;
+  document.getElementById('iv-target').textContent = `${pool} / ${agent}`;
+  document.getElementById('iv-reason').value = '';
+  document.getElementById('iv-reason-count').textContent = '0';
+  document.getElementById('iv-error').style.display = 'none';
+  document.getElementById('iv-error').textContent = '';
+
+  const promptWrap = document.getElementById('iv-prompt-wrap');
+  const promptEl = document.getElementById('iv-prompt');
+  if (action === 'reprompt') {
+    promptWrap.style.display = '';
+    // Pre-fill with newest task body from recent_ipc if available.
+    let prefill = '';
+    const items = (lastData && lastData.recent_ipc) || [];
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i] && items[i].type === 'task' && items[i].body) {
+        prefill = items[i].body;
+        break;
+      }
+    }
+    promptEl.value = prefill;
+  } else {
+    promptWrap.style.display = 'none';
+    promptEl.value = '';
+  }
+
+  const abortWrap = document.getElementById('iv-abort-preview');
+  const abortConfirmWrap = document.getElementById('iv-abort-confirm-wrap');
+  const abortConfirm = document.getElementById('iv-abort-confirm');
+  if (action === 'abort') {
+    abortWrap.style.display = '';
+    abortConfirmWrap.style.display = '';
+    abortConfirm.checked = false;
+    const tail = (lastData && lastData.pane_tail) || '';
+    const last30 = tail.split('\n').slice(-30).join('\n') || '(no pane tail)';
+    document.getElementById('iv-abort-pane-tail').textContent = last30;
+  } else {
+    abortWrap.style.display = 'none';
+    abortConfirmWrap.style.display = 'none';
+    abortConfirm.checked = false;
+  }
+
+  document.getElementById('intervention-modal').classList.add('active');
+  updateInterventionState();
+}
+
+function closeInterventionModal() {
+  document.getElementById('intervention-modal').classList.remove('active');
+  _interventionState.action = null;
+}
+
+function updateInterventionState() {
+  const action = _interventionState.action;
+  const reason = document.getElementById('iv-reason').value;
+  document.getElementById('iv-reason-count').textContent = String(reason.length);
+  let ok = reason.trim().length > 0 && reason.length <= 500;
+  if (action === 'reprompt') {
+    const prompt = document.getElementById('iv-prompt').value;
+    ok = ok && prompt.trim().length > 0;
+  }
+  if (action === 'abort') {
+    ok = ok && document.getElementById('iv-abort-confirm').checked;
+  }
+  document.getElementById('iv-submit').disabled = !ok;
+}
+
+async function submitIntervention() {
+  const action = _interventionState.action;
+  const { pool, agent } = _workLensState;
+  if (!action || !pool || !agent) return;
+  const reason = document.getElementById('iv-reason').value.trim();
+  const body = { action, reason };
+  if (action === 'reprompt') {
+    body.prompt = document.getElementById('iv-prompt').value.trim();
+  }
+  let url = `/api/pool/${encodeURIComponent(pool)}/agent/${encodeURIComponent(agent)}/intervene`;
+  if (action === 'abort') url += '?confirm=true';
+  const errEl = document.getElementById('iv-error');
+  errEl.style.display = 'none';
+  errEl.textContent = '';
+  const submitBtn = document.getElementById('iv-submit');
+  submitBtn.disabled = true;
+  try {
+    const r = await apiPost(url, body);
+    const data = await r.json().catch(() => ({}));
+    if (r.ok && data.ok) {
+      toast(`Intervention ${action} sent`, 'success');
+      closeInterventionModal();
+      closeWorkLens();
+      return;
+    }
+    errEl.textContent = data.error || `HTTP ${r.status}`;
+    errEl.style.display = '';
+  } catch (e) {
+    if (e.message !== 'Unauthorized') {
+      errEl.textContent = e.message || String(e);
+      errEl.style.display = '';
+    }
+  } finally {
+    updateInterventionState();
   }
 }
 
