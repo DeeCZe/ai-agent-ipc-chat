@@ -339,6 +339,87 @@ def detect_last_test_cmd(pane_tail):
     return last
 
 
+def find_pending_task(ipc_dir, agent):
+    """Return the newest task message addressed to `agent` in its inbox.
+
+    Filters by `type == "task"` and senders in {CC, CX, ORCH, HUMAN}.
+    Returns the raw record dict (with id + body) or None.
+    """
+    if not ipc_dir or not agent:
+        return None
+    inbox = os.path.join(ipc_dir, f"inbox-{agent}.jsonl")
+    if not os.path.isfile(inbox):
+        return None
+    candidate = None
+    try:
+        with open(inbox, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if rec.get("type") != "task":
+                    continue
+                if rec.get("from") not in ("CC", "CX", "ORCH", "HUMAN"):
+                    continue
+                to = rec.get("to")
+                if to and to != agent and to != "ALL":
+                    continue
+                candidate = rec
+    except OSError:
+        return None
+    return candidate
+
+
+def list_pending_task_ids(ipc_dir, agent, limit=5):
+    """IDs of unread task messages in agent's inbox (for SKIP body)."""
+    if not ipc_dir or not agent:
+        return []
+    inbox = os.path.join(ipc_dir, f"inbox-{agent}.jsonl")
+    if not os.path.isfile(inbox):
+        return []
+    ids = []
+    try:
+        with open(inbox, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if rec.get("type") != "task":
+                    continue
+                status = rec.get("status")
+                if status and status != "unread":
+                    continue
+                tid = rec.get("id")
+                if tid:
+                    ids.append(tid)
+    except OSError:
+        return []
+    return ids[:limit]
+
+
+def send_intervention_message(pool_name, agent_id, body, msg_type="message"):
+    """Send `body` from ORCH to `agent_id` via `ipc-send`. Returns True on success."""
+    env = make_pool_env(pool_name)
+    if not env:
+        return False
+    try:
+        result = subprocess.run(
+            ["ipc-send", "ORCH", agent_id, msg_type, body],
+            env=env, timeout=10, capture_output=True, text=True,
+        )
+        return result.returncode == 0
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
+        return False
+
+
 def compute_stale_state(recent_ipc, active_secs=300, stale_secs=900):
     """Classify agent state from newest IPC timestamp.
 
@@ -936,6 +1017,134 @@ def api_pool_diagnostics(name):
         out["panes"][agent_id] = {"pane": pane, "exists": exists}
 
     return jsonify(out)
+
+
+@app.route("/api/pool/<pool>/agent/<agent>/intervene", methods=["POST"])
+def api_pool_agent_intervene(pool, agent):
+    """Structured intervention: retry / skip / abort / reprompt.
+
+    See docs/plans/2026-05-11-work-lens-intervention.md. Every path writes
+    `dashboard.intervene` audit; payload contains agent/action/reason_len
+    (and prompt_len for reprompt) — never the raw prompt body.
+    """
+    p = find_pool(pool)
+    if not p:
+        audit_write(
+            "dashboard.intervene", pool, success=False, error="pool not found",
+            extra={"agent": agent},
+        )
+        return jsonify({"error": "Pool not found"}), 404
+    pane = resolve_pane(pool, agent)
+    if not pane:
+        audit_write(
+            "dashboard.intervene", pool, success=False, error="agent not found",
+            extra={"agent": agent},
+        )
+        return jsonify({"error": "Agent not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+    action = (data.get("action") or "").strip()
+    reason = (data.get("reason") or "")
+    prompt = data.get("prompt") or ""
+    reason_len = len(reason)
+    base_extra = {"agent": agent, "action": action, "reason_len": reason_len}
+
+    if reason_len > 500:
+        audit_write(
+            "dashboard.intervene", pool, success=False,
+            error="reason exceeds 500 chars", extra=base_extra,
+        )
+        return jsonify({"error": "reason exceeds 500 chars"}), 400
+    if action not in ("retry", "skip", "abort", "reprompt"):
+        audit_write(
+            "dashboard.intervene", pool, success=False, error="unknown action",
+            extra=base_extra,
+        )
+        return jsonify({"error": "Unknown action"}), 400
+
+    ipc_dir = p.get("ipc_dir", "") or ""
+
+    if action == "retry":
+        task = find_pending_task(ipc_dir, agent)
+        if not task:
+            audit_write(
+                "dashboard.intervene", pool, success=False, error="no pending task",
+                extra=base_extra,
+            )
+            return jsonify({"error": "no pending task"}), 400
+        ok = send_intervention_message(
+            pool, agent, task.get("body", "") or "", msg_type="task",
+        )
+        audit_write(
+            "dashboard.intervene", pool, success=ok,
+            error="" if ok else "ipc-send failed",
+            extra={**base_extra, "task_id": task.get("id", "")},
+        )
+        if not ok:
+            return jsonify({"ok": False, "error": "ipc-send failed"}), 500
+        return jsonify({"ok": True, "task_id": task.get("id", "")})
+
+    if action == "skip":
+        ids = list_pending_task_ids(ipc_dir, agent)
+        body = f"SKIP: {reason.strip()}" if reason.strip() else "SKIP"
+        if ids:
+            body += f" (pending tasks: {', '.join(ids)})"
+        ok = send_intervention_message(pool, agent, body, msg_type="message")
+        audit_write(
+            "dashboard.intervene", pool, success=ok,
+            error="" if ok else "ipc-send failed",
+            extra={**base_extra, "pending_count": len(ids)},
+        )
+        if not ok:
+            return jsonify({"ok": False, "error": "ipc-send failed"}), 500
+        return jsonify({"ok": True, "pending_count": len(ids)})
+
+    if action == "abort":
+        confirm = (request.args.get("confirm") or "").lower() in ("1", "true", "yes")
+        if not confirm:
+            audit_write(
+                "dashboard.intervene", pool, success=False,
+                error="abort requires ?confirm=true", extra=base_extra,
+            )
+            return jsonify({"error": "abort requires ?confirm=true"}), 400
+        try:
+            subprocess.run(
+                ["tmux", "send-keys", "-t", pane, "C-c"],
+                timeout=3, capture_output=True,
+            )
+            time.sleep(0.2)
+            subprocess.run(
+                ["tmux", "send-keys", "-t", pane, "C-c"],
+                timeout=3, capture_output=True,
+            )
+        except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError) as e:
+            audit_write(
+                "dashboard.intervene", pool, success=False, error=str(e),
+                extra=base_extra,
+            )
+            return jsonify({"ok": False, "error": "tmux send-keys failed"}), 500
+        audit_write(
+            "dashboard.intervene", pool, success=True, extra=base_extra,
+        )
+        return jsonify({"ok": True})
+
+    # reprompt
+    prompt_str = str(prompt).strip()
+    if not prompt_str:
+        audit_write(
+            "dashboard.intervene", pool, success=False, error="prompt required",
+            extra=base_extra,
+        )
+        return jsonify({"error": "prompt is required"}), 400
+    ok = send_intervention_message(pool, agent, prompt_str, msg_type="message")
+    audit_write(
+        "dashboard.intervene", pool, success=ok,
+        error="" if ok else "ipc-send failed",
+        extra={**base_extra, "prompt_len": len(prompt_str)},
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": "ipc-send failed"}), 500
+    return jsonify({"ok": True})
 
 
 @app.route("/api/pool/<pool>/agent/<agent>/work-context")
