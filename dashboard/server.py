@@ -420,6 +420,160 @@ def send_intervention_message(pool_name, agent_id, body, msg_type="message"):
         return False
 
 
+# --- Timeline / heatmap helpers (#4) ---
+
+_ADMIN_CHAT_RE = re.compile(r"^(\S+)\s+\|\s+(\S+)\s+→\s+(\S+)\s+\|")
+
+
+def _parse_iso_utc(ts):
+    """Return aware UTC datetime, or None on parse failure."""
+    if not ts:
+        return None
+    s = ts.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def _bin_index(dt, since, bin_minutes):
+    delta = (dt - since).total_seconds()
+    if delta < 0:
+        return -1
+    return int(delta // (bin_minutes * 60))
+
+
+def bucket_messages(pool_name, ipc_dir, since, until, bin_minutes, agents):
+    """Per-agent activity counts per bin.
+
+    Sources: inbox-<agent>.jsonl (incoming) + admin-chat.log lines mentioning
+    pool:<name> (outgoing for the FROM agent). Returns (bins, rows).
+    """
+    span = (until - since).total_seconds()
+    bins = max(0, int(span // (bin_minutes * 60)))
+    counts = {a: [0] * bins for a in agents}
+    if bins <= 0 or not ipc_dir:
+        return bins, [{"agent": a, "counts": counts[a]} for a in agents]
+
+    for agent in agents:
+        inbox = os.path.join(ipc_dir, f"inbox-{agent}.jsonl")
+        if not os.path.isfile(inbox):
+            continue
+        try:
+            with open(inbox, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    dt = _parse_iso_utc(rec.get("ts", ""))
+                    if not dt or dt < since or dt >= until:
+                        continue
+                    idx = _bin_index(dt, since, bin_minutes)
+                    if 0 <= idx < bins:
+                        counts[agent][idx] += 1
+        except OSError:
+            continue
+
+    log_path = os.path.join(ipc_dir, "admin-chat.log")
+    if os.path.isfile(log_path):
+        try:
+            with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if f"pool:{pool_name}" not in line:
+                        continue
+                    m = _ADMIN_CHAT_RE.match(line)
+                    if not m:
+                        continue
+                    ts_str, from_id, _to = m.group(1), m.group(2), m.group(3)
+                    dt = _parse_iso_utc(ts_str)
+                    if not dt or dt < since or dt >= until:
+                        continue
+                    idx = _bin_index(dt, since, bin_minutes)
+                    if not (0 <= idx < bins):
+                        continue
+                    if from_id in counts:
+                        counts[from_id][idx] += 1
+        except OSError:
+            pass
+
+    return bins, [{"agent": a, "counts": counts[a]} for a in agents]
+
+
+def read_commits_in_range(project_dir, since, until, limit=100):
+    if not project_dir or not os.path.isdir(project_dir):
+        return []
+    since_iso = since.strftime("%Y-%m-%dT%H:%M:%S")
+    until_iso = until.strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        result = subprocess.run(
+            [
+                "git", "-C", project_dir, "log",
+                f"--since={since_iso}", f"--until={until_iso}",
+                f"--max-count={limit}", "--format=%H%x09%ct%x09%s",
+            ],
+            timeout=8, capture_output=True, text=True,
+        )
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
+        return []
+    if result.returncode != 0:
+        return []
+    out = []
+    for line in (result.stdout or "").splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        sha, ct, subject = parts
+        try:
+            ts = datetime.datetime.fromtimestamp(
+                int(ct), tz=datetime.timezone.utc
+            ).isoformat().replace("+00:00", "Z")
+        except (ValueError, OSError, OverflowError):
+            continue
+        out.append({"ts": ts, "sha": sha[:7], "subject": subject})
+    return out
+
+
+def read_interventions_in_range(pool_name, since, until):
+    if not AUDIT_LOG or not os.path.isfile(AUDIT_LOG):
+        return []
+    out = []
+    try:
+        with open(AUDIT_LOG, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if rec.get("action") != "dashboard.intervene":
+                    continue
+                if rec.get("target_pool") != pool_name:
+                    continue
+                dt = _parse_iso_utc(rec.get("ts", ""))
+                if not dt or dt < since or dt >= until:
+                    continue
+                extra = rec.get("extra") or {}
+                out.append({
+                    "ts": rec.get("ts", ""),
+                    "agent": extra.get("agent", ""),
+                    "action": extra.get("action", ""),
+                })
+    except OSError:
+        return []
+    return out
+
+
 def compute_stale_state(recent_ipc, active_secs=300, stale_secs=900):
     """Classify agent state from newest IPC timestamp.
 
@@ -1017,6 +1171,52 @@ def api_pool_diagnostics(name):
         out["panes"][agent_id] = {"pane": pane, "exists": exists}
 
     return jsonify(out)
+
+
+@app.route("/api/pool/<pool>/timeline")
+def api_pool_timeline(pool):
+    """Activity heat map source data (per-agent counts + commits + interventions)."""
+    p = find_pool(pool)
+    if not p:
+        return jsonify({"error": "Pool not found"}), 404
+    try:
+        hours = int(request.args.get("hours", 6))
+    except (TypeError, ValueError):
+        hours = 6
+    hours = max(1, min(24, hours))
+    bin_minutes = 5
+    until = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    since = until - datetime.timedelta(hours=hours)
+    ipc_dir = p.get("ipc_dir", "") or ""
+
+    enrich_agents_with_registry(p)
+    agents = [a.get("id") for a in (p.get("agents") or []) if a.get("id")]
+    bins, rows = bucket_messages(pool, ipc_dir, since, until, bin_minutes, agents)
+
+    project_dir = ""
+    if ipc_dir:
+        reg_path = resolve_registry_path(ipc_dir, pool)
+        if reg_path and os.path.isfile(reg_path):
+            try:
+                with open(reg_path) as f:
+                    project_dir = (json.load(f).get("project_dir") or "").strip()
+            except (json.JSONDecodeError, OSError):
+                project_dir = ""
+
+    commits = read_commits_in_range(project_dir, since, until)
+    interventions = read_interventions_in_range(pool, since, until)
+
+    return jsonify({
+        "pool": pool,
+        "since": since.isoformat().replace("+00:00", "Z"),
+        "until": until.isoformat().replace("+00:00", "Z"),
+        "bin_minutes": bin_minutes,
+        "bins": bins,
+        "agents": agents,
+        "rows": rows,
+        "commits": commits,
+        "interventions": interventions,
+    })
 
 
 @app.route("/api/pool/<pool>/agent/<agent>/intervene", methods=["POST"])
