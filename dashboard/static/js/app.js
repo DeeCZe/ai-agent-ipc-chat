@@ -3445,4 +3445,119 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// ============================================================
+//  ACTIVITY HEATMAP (#4 slice B)
+// ============================================================
+async function fetchTimeline(pool, hours = 6) {
+  if (!pool) return null;
+  try {
+    const r = await apiFetch(
+      `/api/pool/${encodeURIComponent(pool)}/timeline?hours=${hours | 0}`
+    );
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) {
+    return null;
+  }
+}
+
+function _timelineFormatRange(startMs, binMinutes) {
+  const a = new Date(startMs);
+  const b = new Date(startMs + binMinutes * 60000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const f = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${f(a)}–${f(b)}`;
+}
+
+function _ensureTimelineTooltip(panel) {
+  let tip = panel.querySelector('.timeline-tooltip');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.className = 'timeline-tooltip';
+    panel.appendChild(tip);
+  }
+  return tip;
+}
+
+function renderTimeline(data) {
+  const panel = document.getElementById('timeline-panel');
+  if (!panel || !data) return;
+  const sinceMs = Date.parse(data.since || '');
+  const untilMs = Date.parse(data.until || '');
+  if (isNaN(sinceMs) || isNaN(untilMs) || untilMs <= sinceMs) {
+    panel.innerHTML = '<div class="timeline-empty">No timeline data</div>';
+    return;
+  }
+  const bins = data.bins | 0;
+  const binMin = data.bin_minutes || 5;
+  const rows = data.rows || [];
+  let maxCount = 0;
+  for (const r of rows) {
+    for (const v of (r.counts || [])) if (v > maxCount) maxCount = v;
+  }
+  const scale = maxCount || 1;
+  const hoursInWin = Math.max(1, Math.round((untilMs - sinceMs) / 3600000));
+
+  let html =
+    `<h4>Activity ` +
+    `<span class="timeline-window">last ${hoursInWin} h · ${binMin} m bins · ${bins} bars</span>` +
+    `</h4>`;
+  if (!rows.length) {
+    html += '<div class="timeline-empty">No agents</div>';
+    panel.innerHTML = html;
+    return;
+  }
+
+  for (const row of rows) {
+    const counts = row.counts || [];
+    html += `<div class="timeline-row" data-agent="${esc(row.agent)}">`;
+    html += `<span class="timeline-row-label">${esc(row.agent)}</span>`;
+    html += `<svg class="timeline-svg" viewBox="0 0 ${bins * 4} 20" preserveAspectRatio="none">`;
+    for (let i = 0; i < bins; i++) {
+      const c = counts[i] || 0;
+      if (!c) continue;
+      const h = Math.max(2, Math.round((c / scale) * 18));
+      const x = i * 4;
+      const y = 20 - h;
+      const cold = c < Math.max(2, scale * 0.25) ? ' cold' : '';
+      const rangeStr = _timelineFormatRange(sinceMs + i * binMin * 60000, binMin);
+      html +=
+        `<rect class="timeline-bar${cold}" x="${x}" y="${y}" width="3" height="${h}" ` +
+        `data-idx="${i}" data-count="${c}" data-range="${esc(rangeStr)}">` +
+        `<title>${c} · ${esc(rangeStr)}</title></rect>`;
+    }
+    const drawMark = (cls, mark, titleText) => {
+      const ts = Date.parse(mark.ts || '');
+      if (isNaN(ts) || ts < sinceMs || ts >= untilMs) return;
+      const idx = Math.floor((ts - sinceMs) / (binMin * 60000));
+      const x = idx * 4 + 1.5;
+      html +=
+        `<line class="timeline-mark ${cls}" x1="${x}" x2="${x}" y1="0" y2="20">` +
+        `<title>${esc(titleText)}</title></line>`;
+    };
+    (data.commits || []).forEach(c =>
+      drawMark('commit', c, `commit ${c.sha || ''}: ${c.subject || ''}`));
+    (data.interventions || [])
+      .filter(it => !it.agent || it.agent === row.agent)
+      .forEach(it =>
+        drawMark('intervene', it, `intervene ${it.agent || ''} ${it.action || ''}`));
+    html += `</svg></div>`;
+  }
+  panel.innerHTML = html;
+  const tip = _ensureTimelineTooltip(panel);
+  panel.appendChild(tip);
+  panel.querySelectorAll('.timeline-bar').forEach(rect => {
+    rect.addEventListener('pointerenter', () => {
+      tip.textContent = `${rect.dataset.count} · ${rect.dataset.range || ''}`;
+      tip.classList.add('active');
+    });
+    rect.addEventListener('pointermove', (ev) => {
+      const r = panel.getBoundingClientRect();
+      tip.style.left = (ev.clientX - r.left + 10) + 'px';
+      tip.style.top = (ev.clientY - r.top + 10) + 'px';
+    });
+    rect.addEventListener('pointerleave', () => tip.classList.remove('active'));
+  });
+}
+
 init();
