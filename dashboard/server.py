@@ -16,6 +16,7 @@ import time
 import threading
 from pathlib import Path
 from functools import wraps
+from string import Template
 
 from flask import Flask, Response, jsonify, make_response, render_template, request, stream_with_context
 from flask_sock import Sock
@@ -1175,6 +1176,237 @@ def api_pool_backlog(name):
         "markdown": md,
         "checkboxes": _count_backlog_checkboxes(md),
     })
+
+
+POOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+POOL_TEMPLATES = {
+    "solo": {
+        "label": "Solo (1× CC)",
+        "agents": "CC:claude",
+        "multi_session": False,
+    },
+    "pair": {
+        "label": "Pair (CC + CX)",
+        "agents": "CC:claude,CX:codex",
+        "multi_session": False,
+    },
+    "orchestrated": {
+        "label": "Orchestrated (ORCH + CC + CX, 2 sessions)",
+        "agents": "CC:claude,CX:codex",
+        "multi_session": True,
+        "note": "Vyzaduje pool-orch-start skript (out-of-scope tohoto buildu). Spust manualne dle spec sekce 4.5.",
+    },
+    "swarm": {
+        "label": "Swarm (1× ORCH + N× CC)",
+        "agents": "",
+        "multi_session": True,
+        "note": "Vyzaduje pool-orch-start + swarm_size argument. Out-of-scope tohoto buildu.",
+    },
+}
+
+
+@app.route("/api/pool/templates")
+def api_pool_templates():
+    out = [
+        {"id": tid, "label": spec["label"], "agents": spec["agents"], "multi_session": spec.get("multi_session", False), "note": spec.get("note")}
+        for tid, spec in POOL_TEMPLATES.items()
+    ]
+    return jsonify({"templates": out})
+
+
+@app.route("/api/pool/start-template", methods=["POST"])
+def api_pool_start_template():
+    data = request.get_json(silent=True) or {}
+    template_id = (data.get("template") or "").strip()
+    project_dir = (data.get("project_dir") or "").strip()
+    name = (data.get("name") or "").strip()
+    if not template_id:
+        return jsonify({"error": "missing field", "field": "template"}), 400
+    if not project_dir:
+        return jsonify({"error": "missing field", "field": "project_dir"}), 400
+    if not name:
+        return jsonify({"error": "missing field", "field": "name"}), 400
+    if template_id not in POOL_TEMPLATES:
+        return jsonify({"error": "unknown template", "template": template_id, "choices": list(POOL_TEMPLATES)}), 400
+    if not POOL_NAME_RE.match(name):
+        return jsonify({"error": "invalid pool name", "regex": POOL_NAME_RE.pattern}), 400
+    if not os.path.isdir(project_dir):
+        return jsonify({"error": "project_dir not found"}), 404
+    if not os.path.isfile(os.path.join(project_dir, "CLAUDE.md")):
+        audit_write("dashboard.template.start", name, success=False, error="CLAUDE.md missing", extra={"template": template_id})
+        return jsonify({"error": "CLAUDE.md missing in project_dir"}), 422
+    session = f"pool-{name}"
+    try:
+        r = subprocess.run(["tmux", "has-session", "-t", session], timeout=3, capture_output=True)
+        if r.returncode == 0:
+            return jsonify({"error": "pool already running", "pool": name}), 409
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
+        pass
+    spec = POOL_TEMPLATES[template_id]
+    if spec.get("multi_session"):
+        audit_write("dashboard.template.start", name, success=False, error="multi_session not implemented", extra={"template": template_id})
+        return jsonify({"error": "template not implemented", "template": template_id, "hint": spec.get("note", "")}), 501
+    agents_spec = data.get("agents_override") or spec["agents"]
+    ok = start_pool(project_dir, name, agents_spec)
+    audit_write("dashboard.template.start", name, success=ok, extra={"template": template_id, "agents": agents_spec, "project_dir": project_dir})
+    if not ok:
+        return jsonify({"error": "start failed"}), 500
+    return jsonify({"ok": True, "pool": name, "session": session, "agents": agents_spec})
+
+
+BRIEF_TEMPLATES = {
+    "sprint-orch": {
+        "label": "Sprint orchestration brief",
+        "required_vars": ["sprint_goal", "milestones", "completion_promise", "work_dir"],
+        "template": Template("""Ahoj ORCH! Jsi orchestrator dnesniho sprintu v poolu '$pool_name'.
+
+== SPRINT GOAL ==
+$sprint_goal
+
+== WORK DIR ==
+$work_dir
+(CD do nej pred kazdym prikazem; vsechny cesty rel k tomu.)
+
+== MILESTONES (poradi=priority) ==
+$milestones_block
+
+== COMPLETION PROMISE ==
+$completion_promise
+
+== AGENTS V POOLU ==
+$agents_block
+
+== TVOJE ROLE ==
+- Rozdeluj prace na CC (implementace) a CX (review/idea).
+- Po kazdem milestone: cekej DONE od pracujiciho agenta + posli mu next task.
+- Pri BLOCKED: rozhodni unblock akci (skip / retry / re-prompt).
+- Status reporting do admin-chat KAZDYCH ~15 min: 'ORCH: status M${current}/${total}'.
+
+== IPC ==
+- Send to CC:  ipc-ping CC "..."
+- Send to CX:  ipc-ping CX "..."
+- Broadcast:   pool-msg ALL "..." --from ORCH
+- Read inbox:  ipc-read ORCH
+
+Zahaj sprint potvrzenim do admin-chat: 'ORCH: sprint start, M1=${first_milestone}, ETA $eta_first'.
+"""),
+    },
+}
+
+
+def render_brief(template_id, vars_in, pool):
+    spec = BRIEF_TEMPLATES.get(template_id)
+    if not spec:
+        raise KeyError(template_id)
+    missing = [k for k in spec["required_vars"] if k not in vars_in or vars_in[k] in (None, "")]
+    if missing:
+        raise ValueError(missing)
+    miles = vars_in.get("milestones") or []
+    if isinstance(miles, list):
+        miles_block = "\n".join(f"  {i+1}. {m}" for i, m in enumerate(miles))
+        first = miles[0] if miles else "(none)"
+    else:
+        miles_block = str(miles)
+        first = "(none)"
+    agents = pool.get("agents", []) or []
+    agents_block = "\n".join(
+        f"  - {a.get('id')} ({a.get('type') or '?'}) v {a.get('pane') or '?'}"
+        for a in agents
+    ) or "  (zadni agenti)"
+    subst = dict(vars_in)
+    subst["milestones_block"] = miles_block
+    subst["first_milestone"] = first
+    subst["eta_first"] = vars_in.get("eta_first", "~15 min")
+    subst["agents_block"] = agents_block
+    subst["pool_name"] = pool.get("pool", "")
+    subst["current"] = "1"
+    subst["total"] = str(len(miles)) if isinstance(miles, list) else "?"
+    return spec["template"].substitute(subst)
+
+
+def _find_orch_pane(pool, registry):
+    for a in pool.get("agents", []) or []:
+        if a.get("id") == "ORCH" and a.get("pane"):
+            return a["pane"]
+    for a in (registry or {}).get("agents", []) or []:
+        if a.get("id") == "ORCH" and a.get("pane"):
+            return a["pane"]
+    return ""
+
+
+def _deliver_brief_to_pane(text, pane):
+    try:
+        r1 = subprocess.run(
+            ["tmux", "load-buffer", "-b", "_dash_brief", "-"],
+            input=text, text=True, capture_output=True, timeout=5,
+        )
+        if r1.returncode != 0:
+            return False, (r1.stderr or "").strip()[:200]
+        r2 = subprocess.run(
+            ["tmux", "paste-buffer", "-d", "-b", "_dash_brief", "-t", pane],
+            capture_output=True, text=True, timeout=5,
+        )
+        if r2.returncode != 0:
+            return False, (r2.stderr or "").strip()[:200]
+        time.sleep(0.3)
+        subprocess.run(["tmux", "send-keys", "-t", pane, "Enter"], capture_output=True, timeout=3)
+        return True, ""
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError) as exc:
+        return False, str(exc)[:200]
+
+
+@app.route("/api/brief/templates")
+def api_brief_templates():
+    out = [
+        {"id": tid, "label": spec["label"], "required_vars": spec["required_vars"]}
+        for tid, spec in BRIEF_TEMPLATES.items()
+    ]
+    return jsonify({"templates": out})
+
+
+@app.route("/api/pool/<name>/brief", methods=["POST"])
+def api_pool_brief(name):
+    pool = find_pool(name)
+    if not pool:
+        audit_write("dashboard.brief.send", name, success=False, error="pool not found")
+        return jsonify({"error": "Pool not found"}), 404
+    data = request.get_json(silent=True) or {}
+    template_id = (data.get("template_id") or "").strip()
+    vars_in = data.get("vars") or {}
+    dry_run = bool(data.get("dry_run"))
+    if not template_id:
+        return jsonify({"error": "missing field", "field": "template_id"}), 400
+    ipc_dir = pool.get("ipc_dir", "")
+    reg = load_registry(resolve_registry_path(ipc_dir, name)) if ipc_dir else {}
+    if "project_dir" not in pool and reg.get("project_dir"):
+        pool["project_dir"] = reg["project_dir"]
+    try:
+        text = render_brief(template_id, vars_in, pool)
+    except KeyError:
+        return jsonify({"error": "unknown template_id", "template_id": template_id}), 400
+    except ValueError as exc:
+        missing = exc.args[0] if exc.args else []
+        return jsonify({"error": "missing vars", "missing": missing}), 400
+    if dry_run:
+        return jsonify({"ok": True, "dry_run": True, "preview": text, "chars": len(text)})
+    pane = _find_orch_pane(pool, reg)
+    if not pane:
+        audit_write("dashboard.brief.send", name, success=False, error="no ORCH agent")
+        return jsonify({"error": "no ORCH agent in pool"}), 422
+    ok, err = _deliver_brief_to_pane(text, pane)
+    if not ok:
+        audit_write("dashboard.brief.send", name, success=False, error=err, extra={"template_id": template_id, "target_pane": pane})
+        return jsonify({"error": "deliver failed", "stderr_tail": err}), 500
+    try:
+        subprocess.run(
+            ["pool-msg", "ALL", f"ORCH brief sent (template={template_id}, {len(text)} chars)", "--from", "DASHBOARD"],
+            timeout=5, capture_output=True,
+        )
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
+        pass
+    audit_write("dashboard.brief.send", name, success=True, extra={"template_id": template_id, "chars": len(text), "target_pane": pane})
+    return jsonify({"ok": True, "chars": len(text), "target_pane": pane})
 
 
 TASK_TYPES = {"message", "task", "review_request", "question"}
