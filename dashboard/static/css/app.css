@@ -1660,3 +1660,16 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
   .btn, .btn-sm { font-size: 11px; padding: 3px 8px; }
   .pool-card { padding: 8px 10px; }
 }
+
+/* Header shrink-on-scroll (mobile slice 2). The wireHeaderShrink() JS
+   only adds .collapsed while the narrow media query matches. */
+.header {
+  transition: height 180ms ease, padding 180ms ease;
+}
+.header.collapsed {
+  height: 0;
+  overflow: hidden;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}

@@ -2933,6 +2933,13 @@ function init() {
   // Theme glyph matches the restored data-theme on first paint.
   _setThemeGlyph();
 
+  // Mobile observers: narrow flag on <html>, swipe between panels, and
+  // header-shrink on scroll-down. All guard themselves so desktop is
+  // unaffected.
+  wireNarrowObserver();
+  wireSwipeNav();
+  wireHeaderShrink();
+
   // Restore density (F02)
   applyDensity();
 
@@ -3025,6 +3032,106 @@ function init() {
       document.getElementById('np-autocomplete').style.display = 'none';
     }
   });
+}
+
+// ============================================================
+//  MOBILE OBSERVERS (#3 slice 2)
+// ============================================================
+function wireNarrowObserver() {
+  if (!window.matchMedia) return;
+  const mq = window.matchMedia('(max-width: 900px)');
+  const apply = () => {
+    if (mq.matches) {
+      document.documentElement.dataset.narrow = '1';
+    } else {
+      delete document.documentElement.dataset.narrow;
+      const h = document.querySelector('.header');
+      if (h) h.classList.remove('collapsed');
+    }
+  };
+  apply();
+  if (mq.addEventListener) mq.addEventListener('change', apply);
+  else if (mq.addListener) mq.addListener(apply);
+}
+
+function _layoutPanels() {
+  const grid = document.getElementById('layout-container');
+  if (!grid) return [];
+  return Array.from(grid.querySelectorAll(':scope > .panel'))
+    .filter(p => p.offsetParent !== null);
+}
+
+function _scrollPanelStep(dir) {
+  const grid = document.getElementById('layout-container');
+  if (!grid) return;
+  const panels = _layoutPanels();
+  if (!panels.length) return;
+  const containerTop = grid.getBoundingClientRect().top;
+  let curIdx = 0;
+  for (let i = 0; i < panels.length; i++) {
+    const t = panels[i].getBoundingClientRect().top - containerTop;
+    if (t <= 4) curIdx = i;
+    else break;
+  }
+  const nextIdx = Math.min(panels.length - 1, Math.max(0, curIdx + dir));
+  panels[nextIdx].scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function wireSwipeNav() {
+  const grid = document.getElementById('layout-container');
+  if (!grid) return;
+  let startX = 0, startY = 0, tracking = false;
+  grid.addEventListener('pointerdown', (e) => {
+    if (!document.documentElement.dataset.narrow) return;
+    if (e.pointerType !== 'touch') return;
+    // Ignore swipes inside terminal or scrolling lists.
+    if (e.target && e.target.closest && e.target.closest(
+      '.xterm, .panel-terminal, .panel-terminal1, .panel-terminal2, .msg-list, textarea, input'
+    )) return;
+    startX = e.clientX; startY = e.clientY; tracking = true;
+  });
+  grid.addEventListener('pointermove', (e) => {
+    if (!tracking) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 20) tracking = false;
+  });
+  grid.addEventListener('pointerup', (e) => {
+    if (!tracking) return;
+    tracking = false;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (Math.abs(dx) < 60) return;
+    if (Math.abs(dy) > Math.abs(dx)) return;
+    _scrollPanelStep(dx < 0 ? 1 : -1);
+  });
+  grid.addEventListener('pointercancel', () => { tracking = false; });
+}
+
+function wireHeaderShrink() {
+  const grid = document.getElementById('layout-container');
+  const header = document.querySelector('.header');
+  if (!grid || !header) return;
+  let lastY = 0;
+  let accum = 0;
+  grid.addEventListener('scroll', () => {
+    if (!document.documentElement.dataset.narrow) {
+      header.classList.remove('collapsed');
+      return;
+    }
+    const y = grid.scrollTop;
+    const dy = y - lastY;
+    accum += dy;
+    if (accum > 12) {
+      header.classList.add('collapsed');
+      accum = 0;
+    } else if (accum < -12) {
+      header.classList.remove('collapsed');
+      accum = 0;
+    }
+    if (y <= 4) header.classList.remove('collapsed');
+    lastY = y;
+  }, { passive: true });
 }
 
 // ============================================================
