@@ -143,6 +143,52 @@ def resolve_registry_path(ipc_dir, pool_name=None):
     return per_pool if pool_name else legacy  # path to use for new writes
 
 
+def normalize_registry(reg):
+    """Pretvori v1 registry na v2 in-memory. Soubor neprepisuje.
+    Idempotentni: v2 vrati beze zmeny. Viz docs/superpowers/specs/2026-05-12-orchestration-upgrade-design.md sekce 2.3."""
+    if not isinstance(reg, dict):
+        return reg
+    if reg.get("schema") == 2 and isinstance(reg.get("sessions"), list):
+        return reg
+    agents = reg.get("agents", []) or []
+    primary = reg.get("session") or ""
+    derived = []
+    seen = set()
+    if primary:
+        derived.append({"name": primary, "role": "agents", "tmux": primary})
+        seen.add(primary)
+    for a in agents:
+        pane = a.get("pane") or ""
+        sess = pane.split(":", 1)[0] if ":" in pane else ""
+        if sess and sess not in seen:
+            role = "orch" if sess.endswith("-orch") else "custom"
+            derived.append({"name": sess, "role": role, "tmux": sess})
+            seen.add(sess)
+    new_agents = []
+    for a in agents:
+        aa = dict(a)
+        pane = aa.get("pane") or ""
+        if "session" not in aa and ":" in pane:
+            aa["session"] = pane.split(":", 1)[0]
+        new_agents.append(aa)
+    out = dict(reg)
+    out["schema"] = 2
+    out["sessions"] = derived
+    out["agents"] = new_agents
+    return out
+
+
+def load_registry(reg_path):
+    """Open + normalize. Returns normalized dict or {} on miss/error."""
+    if not reg_path or not os.path.isfile(reg_path):
+        return {}
+    try:
+        with open(reg_path) as f:
+            return normalize_registry(json.load(f))
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
 def run_cmd(cmd, timeout=10, env=None):
     """Run shell command and return stdout."""
     try:
@@ -226,15 +272,10 @@ def enrich_agents_with_registry(pool, name=None, registry=None):
     ipc_dir = pool.get("ipc_dir", "")
     reg_agents = []
     if registry is not None:
-        reg_agents = (registry or {}).get("agents") or []
+        reg_agents = (normalize_registry(registry) or {}).get("agents") or []
     elif ipc_dir and pool_name:
         reg_path = resolve_registry_path(ipc_dir, pool_name)
-        if reg_path and os.path.isfile(reg_path):
-            try:
-                with open(reg_path) as f:
-                    reg_agents = (json.load(f).get("agents") or [])
-            except (json.JSONDecodeError, OSError):
-                reg_agents = []
+        reg_agents = (load_registry(reg_path).get("agents") or [])
     reg_by_id = {a.get("id"): a for a in reg_agents if a.get("id")}
     for a in pool.get("agents", []) or []:
         ra = reg_by_id.get(a.get("id"))
@@ -243,6 +284,8 @@ def enrich_agents_with_registry(pool, name=None, registry=None):
                 a["pane"] = ra.get("pane", "")
             if not a.get("type"):
                 a["type"] = ra.get("type", "")
+            if not a.get("session") and ra.get("session"):
+                a["session"] = ra["session"]
         idx = pane_index_from(a.get("pane"))
         if idx is None:
             aid = a.get("id")
@@ -262,12 +305,8 @@ def resolve_pane(pool_name, agent_id):
     if not ipc_dir:
         return ""
     reg_path = resolve_registry_path(ipc_dir, pool_name)
-    if not reg_path or not os.path.isfile(reg_path):
-        return ""
-    try:
-        with open(reg_path) as f:
-            reg = json.load(f)
-    except (json.JSONDecodeError, OSError):
+    reg = load_registry(reg_path)
+    if not reg:
         return ""
     agent = next((a for a in reg.get("agents", []) if a.get("id") == agent_id), None)
     if not agent:
@@ -747,15 +786,11 @@ def restart_pool(session, pool_name):
     project_dir = ""
     agents_spec = "CC:claude,CX:codex"
     if reg_path and os.path.isfile(reg_path):
-        try:
-            with open(reg_path) as f:
-                reg = json.load(f)
-            project_dir = reg.get("project_dir", "")
-            agents = reg.get("agents", [])
-            if agents:
-                agents_spec = ",".join(f'{a["id"]}:{a["type"]}' for a in agents)
-        except (json.JSONDecodeError, OSError):
-            pass
+        reg = load_registry(reg_path)
+        project_dir = reg.get("project_dir", "")
+        agents = reg.get("agents", [])
+        if agents:
+            agents_spec = ",".join(f'{a["id"]}:{a["type"]}' for a in agents)
     if not project_dir:
         return False
     stop_pool(session)
@@ -768,12 +803,8 @@ def restart_agent_in_pane(session, pool_name, agent_id):
     if not ipc_dir:
         return False
     reg_path = resolve_registry_path(ipc_dir, pool_name)
-    if not reg_path or not os.path.isfile(reg_path):
-        return False
-    try:
-        with open(reg_path) as f:
-            reg = json.load(f)
-    except (json.JSONDecodeError, OSError):
+    reg = load_registry(reg_path)
+    if not reg:
         return False
     agent = next((a for a in reg.get("agents", []) if a.get("id") == agent_id), None)
     if not agent:
@@ -837,7 +868,11 @@ def add_agent_to_pool(session, agent_id, agent_type):
             if reg_path and os.path.isfile(reg_path):
                 with open(reg_path) as f:
                     reg = json.load(f)
-                reg["agents"].append({"id": agent_id, "type": agent_type, "pane": pane_ref})
+                agent_entry = {"id": agent_id, "type": agent_type, "pane": pane_ref}
+                pane_session = pane_ref.split(":", 1)[0] if ":" in pane_ref else ""
+                if pane_session:
+                    agent_entry["session"] = pane_session
+                reg["agents"].append(agent_entry)
                 with open(reg_path, "w") as f:
                     json.dump(reg, f, indent=2)
         return True
@@ -1067,6 +1102,79 @@ def api_pool_memory(name):
         })
     except OSError as exc:
         return jsonify({"error": str(exc)}), 500
+
+
+_BACKLOG_CHECKBOX_RE = re.compile(r'^\s*[-*]\s+\[([ xX])\]\s', re.MULTILINE)
+_BACKLOG_MAX_BYTES = 256 * 1024
+
+
+def _count_backlog_checkboxes(md):
+    total = done = 0
+    for m in _BACKLOG_CHECKBOX_RE.finditer(md):
+        total += 1
+        if m.group(1) in ("x", "X"):
+            done += 1
+    return {"total": total, "done": done, "open": total - done}
+
+
+def _resolve_backlog_path(project_dir):
+    if not project_dir:
+        return None, "no project_dir"
+    real_pd = os.path.realpath(project_dir)
+    if not os.path.isdir(real_pd):
+        return None, "project_dir not a directory"
+    candidate = os.path.join(real_pd, "SPRINT_BACKLOG.md")
+    real = os.path.realpath(candidate)
+    if not (real == candidate or real.startswith(real_pd + os.sep)):
+        return None, "path escape"
+    return real, None
+
+
+@app.route("/api/pool/<name>/backlog")
+def api_pool_backlog(name):
+    pool = find_pool(name)
+    if not pool:
+        return jsonify({"error": "Pool not found"}), 404
+    project_dir = pool.get("project_dir") or ""
+    if not project_dir:
+        ipc_dir = pool.get("ipc_dir", "")
+        reg_path = resolve_registry_path(ipc_dir, name)
+        reg = load_registry(reg_path)
+        project_dir = reg.get("project_dir", "")
+    if not project_dir:
+        return jsonify({"error": "no project_dir"}), 422
+    path, err = _resolve_backlog_path(project_dir)
+    if err == "path escape":
+        return jsonify({"error": "path escape"}), 403
+    if err:
+        return jsonify({"error": err}), 422
+    if not os.path.isfile(path):
+        return jsonify({
+            "ok": True, "pool": name, "path": path, "exists": False,
+            "markdown": "", "checkboxes": {"total": 0, "done": 0, "open": 0},
+        })
+    try:
+        size = os.path.getsize(path)
+    except OSError as exc:
+        return jsonify({"error": str(exc)}), 500
+    if size > _BACKLOG_MAX_BYTES:
+        return jsonify({"error": "backlog too large", "size": size}), 413
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            md = f.read()
+        mtime = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(os.path.getmtime(path)))
+    except OSError as exc:
+        return jsonify({"error": str(exc)}), 500
+    return jsonify({
+        "ok": True,
+        "pool": name,
+        "path": path,
+        "exists": True,
+        "size": size,
+        "mtime": mtime,
+        "markdown": md,
+        "checkboxes": _count_backlog_checkboxes(md),
+    })
 
 
 TASK_TYPES = {"message", "task", "review_request", "question"}
@@ -1475,12 +1583,8 @@ def api_pool_bundle(name):
     }
 
     reg_path = resolve_registry_path(ipc_dir, name)
-    if reg_path and os.path.isfile(reg_path):
-        try:
-            with open(reg_path) as f:
-                bundle["registry"] = json.load(f)
-        except (json.JSONDecodeError, OSError):
-            bundle["registry"] = None
+    reg = load_registry(reg_path)
+    bundle["registry"] = reg if reg else None
 
     if ipc_dir and os.path.isdir(ipc_dir):
         try:

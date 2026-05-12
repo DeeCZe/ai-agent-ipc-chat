@@ -849,6 +849,103 @@ function renderDetail() {
     </div>`;
   refreshLastActivity();
   applyAutonomySelectors();
+  loadBacklog(p.pool);
+  schedulePollBacklog(p.pool);
+}
+
+let backlogPollTimer = null;
+let backlogPollFor = null;
+
+function escBacklog(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function renderBacklogMd(md) {
+  if (!md) return '';
+  const lines = md.split(/\r?\n/);
+  const out = [];
+  let inList = false;
+  for (const raw of lines) {
+    const line = raw;
+    let m;
+    if ((m = line.match(/^(#{1,5})\s+(.*)$/))) {
+      if (inList) { out.push('</ul>'); inList = false; }
+      const lvl = Math.min(5, m[1].length + 2);
+      out.push(`<h${lvl}>${inlineMd(m[2])}</h${lvl}>`);
+      continue;
+    }
+    if ((m = line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/))) {
+      if (!inList) { out.push('<ul>'); inList = true; }
+      const done = m[1].toLowerCase() === 'x';
+      const cls = done ? 'cb cb-done' : 'cb';
+      const mark = done ? '☑' : '☐';
+      out.push(`<li><span class="${cls}">${mark}</span><span class="item-text">${inlineMd(m[2])}</span></li>`);
+      continue;
+    }
+    if ((m = line.match(/^\s*[-*]\s+(.*)$/))) {
+      if (!inList) { out.push('<ul>'); inList = true; }
+      out.push(`<li><span class="item-text">${inlineMd(m[1])}</span></li>`);
+      continue;
+    }
+    if (line.trim() === '') {
+      if (inList) { out.push('</ul>'); inList = false; }
+      out.push('');
+      continue;
+    }
+    if (inList) { out.push('</ul>'); inList = false; }
+    out.push(`<p>${inlineMd(line)}</p>`);
+  }
+  if (inList) out.push('</ul>');
+  return out.join('\n');
+}
+
+function inlineMd(s) {
+  let out = escBacklog(s);
+  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  return out;
+}
+
+async function loadBacklog(poolName) {
+  if (!poolName) return;
+  const panel = document.getElementById('backlog-panel');
+  if (!panel) return;
+  try {
+    const resp = await fetch(`/api/pool/${encodeURIComponent(poolName)}/backlog`);
+    if (!resp.ok) { panel.style.display = 'none'; return; }
+    const json = await resp.json();
+    if (!json.exists) { panel.style.display = 'none'; return; }
+    panel.style.display = '';
+    document.getElementById('backlog-body').innerHTML = renderBacklogMd(json.markdown || '');
+    const cb = json.checkboxes || { total: 0, done: 0 };
+    document.getElementById('backlog-counts').textContent = `${cb.done} / ${cb.total}`;
+    const pct = cb.total ? Math.round((cb.done / cb.total) * 100) : 0;
+    const fill = document.getElementById('backlog-bar-fill');
+    if (fill) fill.style.width = pct + '%';
+  } catch (e) {
+    panel.style.display = 'none';
+  }
+}
+
+function refreshBacklog() {
+  if (poolDetail && poolDetail.pool) loadBacklog(poolDetail.pool);
+}
+
+function schedulePollBacklog(poolName) {
+  if (backlogPollTimer && backlogPollFor === poolName) return;
+  if (backlogPollTimer) clearInterval(backlogPollTimer);
+  backlogPollFor = poolName;
+  backlogPollTimer = setInterval(() => {
+    if (poolDetail && poolDetail.pool === poolName) {
+      loadBacklog(poolName);
+    } else {
+      clearInterval(backlogPollTimer);
+      backlogPollTimer = null;
+      backlogPollFor = null;
+    }
+  }, 30000);
 }
 
 function parseActivityTs(raw) {
