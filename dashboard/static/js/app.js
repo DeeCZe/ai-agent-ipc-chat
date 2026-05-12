@@ -465,6 +465,97 @@ function poolAccent(name) {
   return POOL_PALETTE[idx];
 }
 
+// ============================================================
+//  AGENT IDENTITY CARDS (#5)
+// ============================================================
+function computeAgentAccent(id) {
+  if (!id) return POOL_PALETTE[0];
+  const s = String(id).toLowerCase();
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) + h) + s.charCodeAt(i);
+    h = h & 0xffffffff;
+  }
+  return POOL_PALETTE[Math.abs(h) % POOL_PALETTE.length];
+}
+
+function hexToRgba(hex, alpha) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return `rgba(120,120,120,${alpha})`;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 0xff}, ${(n >> 8) & 0xff}, ${n & 0xff}, ${alpha})`;
+}
+
+function agentInitials(id) {
+  if (!id) return '?';
+  const parts = String(id).split(/[\s\-_]+/).filter(Boolean);
+  let out;
+  if (parts.length === 1) {
+    out = parts[0].slice(0, 2);
+  } else {
+    out = (parts[0][0] || '') + (parts[1][0] || '');
+  }
+  return out.toUpperCase();
+}
+
+function humanizeAge(ms) {
+  if (ms == null || !isFinite(ms) || ms < 0) return '—';
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return s + 's ago';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + 'm ago';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + 'h ago';
+  return Math.floor(h / 24) + 'd ago';
+}
+
+function agentLastActionTs(pool, agent) {
+  // Newest IPC message involving the agent in this pool.
+  for (let i = allMessages.length - 1; i >= 0; i--) {
+    const m = allMessages[i];
+    if (m.pool && m.pool !== pool) continue;
+    if (m.from !== agent && m.to !== agent) continue;
+    const t = Date.parse(m.time);
+    if (!isNaN(t)) return t;
+  }
+  return 0;
+}
+
+function agentIsVocal(pool, agent) {
+  const cache = (_agentStaleCache && _agentStaleCache[pool] && _agentStaleCache[pool][agent]) || null;
+  if (cache && cache.state === 'active') return true;
+  const ts = agentLastActionTs(pool, agent);
+  return ts > 0 && (Date.now() - ts) < 60000;
+}
+
+async function attachTerminalForAgent(pool, agent) {
+  const p = pools.find(x => x.pool === pool);
+  if (!p) { toast('Pool not found', 'error'); return; }
+  const a = (p.agents || []).find(x => x.id === agent);
+  if (!a) { toast('Agent not found in pool', 'error'); return; }
+  let paneIdx = a.pane_index;
+  if (paneIdx == null && a.pane) {
+    const m = String(a.pane).match(/(\d+)$/);
+    if (m) paneIdx = parseInt(m[1], 10);
+  }
+  if (paneIdx == null) {
+    paneIdx = agent === 'CC' ? 1 : agent === 'CX' ? 2 : null;
+  }
+  if (paneIdx == null) {
+    toast('Cannot resolve pane index for ' + agent, 'error');
+    return;
+  }
+  const sel = document.getElementById('term1-select');
+  if (!sel) return;
+  sel.value = `${p.session}|${paneIdx}`;
+  connectTerminal(1);
+  const panel = document.getElementById('term1-container') ||
+                document.querySelector('.terminal-panel');
+  if (panel && panel.scrollIntoView) {
+    panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
 function renderUnreadDigest() {
   const digest = document.getElementById('unread-digest');
   if (!digest) return;
@@ -650,12 +741,23 @@ function renderDetail() {
       <div style="margin-top:6px">
         <div class="detail-label" style="margin-bottom:6px">Agents</div>
         <div class="detail-agents-list">
-          ${(p.agents || []).map(a => `
+          ${(p.agents || []).map(a => {
+            const _acc = computeAgentAccent(a.id);
+            const _soft = hexToRgba(_acc, 0.18);
+            const _ini = agentInitials(a.id);
+            const _lastTs = agentLastActionTs(p.pool, a.id);
+            const _age = _lastTs ? humanizeAge(Date.now() - _lastTs) : '—';
+            const _iso = _lastTs ? new Date(_lastTs).toISOString() : 'no recent IPC';
+            const _vocal = agentIsVocal(p.pool, a.id);
+            return `
             <div class="detail-agent">
-              <div style="display:flex; align-items:center; gap:6px">
-                <span class="sdot ${getStatusDotClass(a)}" style="width:8px; height:8px; border-radius:50; display:inline-block"></span>
+              <div class="agent-identity-card">
+                <span class="sdot ${getStatusDotClass(a)}" style="width:8px; height:8px; border-radius:50%; display:inline-block"></span>
+                <span class="agent-badge" style="background:${_soft}; color:${_acc}; border:1px solid ${_acc}">${esc(_ini)}</span>
                 <span class="detail-agent-name">${esc(a.id)}</span>
-                <span style="font-size:11px; color:var(--text-dim)">${esc(a.status || '')}</span>
+                <span class="agent-last-action" title="${escAttr(_iso)}">${esc(_age)}</span>
+                <span class="agent-voice-dot" data-voice="${_vocal ? 'active' : 'idle'}" title="${_vocal ? 'Active: IPC <60 s or Work Lens active' : 'Idle (no recent voice)'}"></span>
+                ${a.status ? `<span style="font-size:11px; color:var(--text-dim)">${esc(a.status)}</span>` : ''}
               </div>
               <div class="detail-agent-meta">
                 ${a.unread > 0
@@ -670,10 +772,11 @@ function renderDetail() {
                 </select>
                 <span class="agent-stale-dot stale-unknown" id="agent-stale-${escAttr(p.pool)}-${escAttr(a.id)}" title="Activity state (probed via Work Lens)">●</span>
                 <button class="card-action-btn agent-lens-btn" data-pool="${escAttr(p.pool)}" data-agent="${escAttr(a.id)}" title="Open Work Lens drawer for this agent" onclick="event.stopPropagation(); openWorkLens('${escAttr(p.pool)}','${escAttr(a.id)}')">Lens</button>
+                <button class="agent-attach-btn" title="Attach terminal to this agent" onclick="event.stopPropagation(); attachTerminalForAgent('${escAttr(p.pool)}','${escAttr(a.id)}')">≣</button>
                 <button class="card-action-btn" title="Restart this agent's pane" onclick="event.stopPropagation(); doRestartAgent('${escAttr(p.session)}','${escAttr(p.pool)}','${escAttr(a.id)}')">Restart</button>
               </div>
             </div>
-          `).join('')}
+          `;}).join('')}
         </div>
       </div>
 

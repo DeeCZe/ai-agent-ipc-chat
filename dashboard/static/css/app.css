@@ -1389,3 +1389,58 @@ body[data-density="airy"] .card-agents { margin-bottom: 12px; }
 body[data-density="airy"] .cards-grid { gap: 14px; }
 body[data-density="airy"] .detail-row { padding: 8px 0; }
 body[data-density="airy"] .detail-agent { padding: 10px 12px; }
+
+/* ============= AGENT IDENTITY CARDS (#5) ============= */
+.agent-identity-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.agent-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.agent-voice-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.45;
+  display: inline-block;
+}
+.agent-voice-dot[data-voice="active"] {
+  background: var(--green, #3fb950);
+  opacity: 1;
+  animation: agentVoicePulse 1.4s ease-in-out infinite;
+}
+@keyframes agentVoicePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+.agent-last-action {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  cursor: help;
+}
+.agent-attach-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1;
+}
+.agent-attach-btn:hover { border-color: var(--accent); color: var(--text); }
