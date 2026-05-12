@@ -1580,3 +1580,83 @@ body[data-density="airy"] .detail-agent { padding: 10px 12px; }
   20%, 60% { background-color: rgba(88,166,255,0.2); }
 }
 .cmdk-flash { animation: cmdkMsgFlash 2s ease-in-out 1; }
+
+/* ============= MOBILE / TABLET (#3 slice 1) =============
+   Desktop (>900px) MUST stay identical — every rule here lives inside a
+   media query. The existing @media (max-width: 768px) block above keeps
+   driving the phone "mobile-tabs" path; the additions below cover the
+   tablet range (769-900px) with a stacked layout and tighten shared
+   surfaces (header, modals, composer) for any viewport ≤900. */
+
+@media (max-width: 900px) {
+  .header { padding: 0 12px; }
+  .header h1 { font-size: 14px; }
+  .header-right { flex-wrap: wrap; gap: 6px; row-gap: 4px; }
+
+  /* Full-screen modal sheets on small screens */
+  .modal-overlay > .modal {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100vh;
+    max-height: 100vh;
+    border-radius: 0;
+    padding: 16px;
+  }
+  .work-lens-panel { width: 100vw; }
+
+  /* Composer wraps vertically: textarea full width, button below */
+  .msg-composer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .composer-input-wrap { width: 100%; }
+  .msg-composer textarea { width: 100%; }
+
+  /* Cmd-K sheet wider on small screens */
+  .cmdk-card { top: 6vh; max-width: 96vw; }
+}
+
+/* Tablet stack: keep all panels visible but stack them vertically. */
+@media (min-width: 769px) and (max-width: 900px) {
+  .layout-container.layout-overview,
+  .layout-container.layout-focus,
+  .layout-container.layout-dual,
+  .layout-container.layout-command {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto auto;
+    grid-template-areas:
+      "pools"
+      "detail"
+      "messages"
+      "terminal";
+    height: auto;
+    overflow-y: auto;
+  }
+  .panel-terminal1,
+  .panel-terminal2 { grid-area: terminal; }
+
+  .panel-pools .cards-grid {
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 8px;
+    padding-bottom: 4px;
+  }
+  .panel-pools .pool-card {
+    flex-shrink: 0;
+    min-width: 220px;
+  }
+  .layout-container > .panel { min-height: 220px; }
+}
+
+/* Phone tightening (the existing 768 block already handles single-pane
+   mobile-tabs; this layer only nudges fonts and paddings for the very
+   narrow viewport range). */
+@media (max-width: 480px) {
+  .header { padding: 0 8px; }
+  .header h1 { font-size: 12px; }
+  .panel-body { padding: 6px 8px; }
+  .msg-item { padding: 4px 8px; font-size: 11px; line-height: 1.4; }
+  .btn, .btn-sm { font-size: 11px; padding: 3px 8px; }
+  .pool-card { padding: 8px 10px; }
+}
