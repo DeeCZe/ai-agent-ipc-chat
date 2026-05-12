@@ -699,6 +699,7 @@ async function selectPool(poolName, session) {
     renderDetail();
     refreshStuck(poolName);
     refreshPoolAgentStales(poolName);
+    wireTimelineRefresh(poolName);
 
     // Load messages for pool
     try {
@@ -980,7 +981,7 @@ function renderMessages() {
         <button class="msg-act msg-act-copy" data-copy="${escAttr(rawText)}" title="Copy text">&#x2398;</button>
         <button class="msg-act" onclick="setReplyContext(${idx})" title="Reply with quote">&#8617;</button>
       </span>` : '';
-    return `<div class="msg-item">
+    return `<div class="msg-item" data-idx="${idx}" data-time="${escAttr(m.time || '')}">
       <span class="msg-time">${esc(timeStr)}</span>
       ${m.from ? `<span class="msg-from ${fromClass}">${esc(m.from)}</span>` : ''}
       ${m.to ? `<span class="msg-to"> &rarr; ${esc(m.to)}</span>` : ''}
@@ -3520,10 +3521,12 @@ function renderTimeline(data) {
       const x = i * 4;
       const y = 20 - h;
       const cold = c < Math.max(2, scale * 0.25) ? ' cold' : '';
-      const rangeStr = _timelineFormatRange(sinceMs + i * binMin * 60000, binMin);
+      const binStartMs = sinceMs + i * binMin * 60000;
+      const rangeStr = _timelineFormatRange(binStartMs, binMin);
+      const binIso = new Date(binStartMs).toISOString();
       html +=
         `<rect class="timeline-bar${cold}" x="${x}" y="${y}" width="3" height="${h}" ` +
-        `data-idx="${i}" data-count="${c}" data-range="${esc(rangeStr)}">` +
+        `data-idx="${i}" data-count="${c}" data-range="${esc(rangeStr)}" data-bin-start="${esc(binIso)}">` +
         `<title>${c} · ${esc(rangeStr)}</title></rect>`;
     }
     const drawMark = (cls, mark, titleText) => {
@@ -3559,5 +3562,66 @@ function renderTimeline(data) {
     rect.addEventListener('pointerleave', () => tip.classList.remove('active'));
   });
 }
+
+// Slice C — refresh cadence, click-to-jump.
+const _timelineState = { pool: null, timer: null };
+
+function _stopTimeline() {
+  if (_timelineState.timer) {
+    clearInterval(_timelineState.timer);
+    _timelineState.timer = null;
+  }
+  _timelineState.pool = null;
+  const panel = document.getElementById('timeline-panel');
+  if (panel) {
+    panel.innerHTML = '';
+    panel.style.display = 'none';
+  }
+}
+
+async function _runTimelineOnce(pool) {
+  if (!pool || pool !== _timelineState.pool) return;
+  const data = await fetchTimeline(pool, 6);
+  if (!data || pool !== _timelineState.pool) return;
+  const panel = document.getElementById('timeline-panel');
+  if (panel) panel.style.display = '';
+  renderTimeline(data);
+}
+
+function wireTimelineRefresh(pool) {
+  if (!pool) { _stopTimeline(); return; }
+  if (_timelineState.pool === pool && _timelineState.timer) {
+    _runTimelineOnce(pool);
+    return;
+  }
+  if (_timelineState.timer) clearInterval(_timelineState.timer);
+  _timelineState.pool = pool;
+  _runTimelineOnce(pool);
+  _timelineState.timer = setInterval(() => _runTimelineOnce(pool), 60000);
+}
+
+function jumpToMessagesAt(tsIso) {
+  const t = Date.parse(tsIso);
+  if (isNaN(t)) return;
+  const items = document.querySelectorAll('#msg-container .msg-item');
+  let target = null;
+  for (const el of items) {
+    const ts = Date.parse(el.dataset.time || '');
+    if (!isNaN(ts) && ts >= t) { target = el; break; }
+  }
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target.classList.remove('cmdk-flash');
+  void target.offsetWidth;
+  target.classList.add('cmdk-flash');
+  setTimeout(() => target.classList.remove('cmdk-flash'), 2200);
+}
+
+document.addEventListener('click', (e) => {
+  const bar = e.target.closest('.timeline-bar');
+  if (!bar) return;
+  const ts = bar.dataset.binStart;
+  if (ts) jumpToMessagesAt(ts);
+});
 
 init();
