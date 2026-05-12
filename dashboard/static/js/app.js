@@ -1,4 +1,24 @@
 // ============================================================
+//  THEME (#2 slice 1) — apply before any first paint
+// ============================================================
+(function applyInitialTheme() {
+  try {
+    const t = localStorage.getItem('dashboard_theme');
+    if (t === 'light' || t === 'dark') {
+      document.documentElement.dataset.theme = t;
+    }
+  } catch (e) { /* localStorage may be unavailable */ }
+})();
+
+function toggleTheme() {
+  const cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  const next = cur === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('dashboard_theme', next); } catch (e) {}
+  if (typeof toast === 'function') toast('Theme: ' + next, 'success');
+}
+
+// ============================================================
 //  STATE
 // ============================================================
 let pools = [];
@@ -3083,6 +3103,7 @@ function buildCmdkEntries() {
   out.push({ type: 'action', label: 'Send message', subtitle: 'Open send modal for selected pool', data: { fn: 'send' } });
   out.push({ type: 'action', label: 'Toggle sound',         subtitle: 'Notification sound on/off', data: { fn: 'toggleSound' } });
   out.push({ type: 'action', label: 'Toggle notifications', subtitle: 'Browser notifications on/off', data: { fn: 'toggleNotif' } });
+  out.push({ type: 'action', label: 'Toggle theme',         subtitle: 'Switch dark / light theme', data: { fn: 'toggleTheme' } });
   out.push({ type: 'action', label: 'Reload',               subtitle: 'Reload dashboard', data: { fn: 'reload' } });
   (pools || []).forEach(p => {
     (p.agents || []).forEach(a => {
@@ -3276,6 +3297,7 @@ function runCmdkSelected() {
         else toast('Select a pool first', 'error');
       } else if (d.fn === 'toggleSound') toggleSound();
       else if (d.fn === 'toggleNotif') toggleNotifications();
+      else if (d.fn === 'toggleTheme') toggleTheme();
       else if (d.fn === 'reload') { location.reload(); return; }
       else if (d.fn === 'restartAgent') doRestartAgent(d.session, d.pool, d.agent);
       else if (d.fn === 'lens') openWorkLens(d.pool, d.agent);
