@@ -2993,4 +2993,313 @@ function init() {
   });
 }
 
+// ============================================================
+//  CMD-K COMMAND PALETTE (#1)
+// ============================================================
+const _cmdk = { open: false, root: null, filtered: [], selectedIdx: 0 };
+
+const CMDK_TYPE_META = {
+  pool:    { tag: 'P', cls: 'cmdk-tag-pool',    weight: 1.4 },
+  agent:   { tag: 'A', cls: 'cmdk-tag-agent',   weight: 1.3 },
+  action:  { tag: '>', cls: 'cmdk-tag-action',  weight: 1.1 },
+  message: { tag: 'M', cls: 'cmdk-tag-message', weight: 1.0 },
+};
+
+function _cmdkEscape(s) { return esc(String(s == null ? '' : s)); }
+
+function ensureCmdkDOM() {
+  if (_cmdk.root) return _cmdk.root;
+  const root = document.createElement('div');
+  root.className = 'cmdk-overlay';
+  root.id = 'cmdk-overlay';
+  root.innerHTML = `
+    <div class="cmdk-card" id="cmdk-card" onclick="event.stopPropagation()">
+      <input class="cmdk-input" id="cmdk-input" type="text" placeholder="Search pools, agents, actions, messages…" autocomplete="off" spellcheck="false">
+      <div class="cmdk-list" id="cmdk-list"></div>
+      <div class="cmdk-hint">
+        <span>Enter run · Esc close · ↑↓ navigate</span>
+        <span>Ctrl+K to toggle</span>
+      </div>
+    </div>
+  `;
+  root.addEventListener('click', (e) => { if (e.target === root) closeCmdk(); });
+  document.body.appendChild(root);
+  const input = root.querySelector('#cmdk-input');
+  input.addEventListener('input', () => {
+    _cmdk.selectedIdx = 0;
+    renderCmdkResults();
+  });
+  input.addEventListener('keydown', onCmdkKey);
+  root.querySelector('#cmdk-list').addEventListener('click', (e) => {
+    const row = e.target.closest('.cmdk-row');
+    if (!row) return;
+    const idx = parseInt(row.dataset.idx, 10);
+    if (!isNaN(idx)) { _cmdk.selectedIdx = idx; runCmdkSelected(); }
+  });
+  _cmdk.root = root;
+  return root;
+}
+
+function openCmdk() {
+  const root = ensureCmdkDOM();
+  root.classList.add('active');
+  _cmdk.open = true;
+  _cmdk.selectedIdx = 0;
+  const input = root.querySelector('#cmdk-input');
+  input.value = '';
+  input.focus();
+  renderCmdkResults();
+}
+
+function closeCmdk() {
+  if (!_cmdk.root) return;
+  _cmdk.root.classList.remove('active');
+  _cmdk.open = false;
+}
+
+function buildCmdkEntries() {
+  const out = [];
+  (pools || []).forEach(p => {
+    if (!p || !p.pool) return;
+    const agentCount = (p.agents || []).length;
+    const unread = (p.agents || []).reduce((s, a) => s + (a.unread || 0), 0);
+    out.push({
+      type: 'pool',
+      label: p.pool,
+      subtitle: `${agentCount} agent${agentCount === 1 ? '' : 's'}${unread ? ' · unread ' + unread : ''}`,
+      data: { pool: p.pool, session: p.session },
+    });
+    (p.agents || []).forEach(a => {
+      if (!a || !a.id) return;
+      out.push({
+        type: 'agent',
+        label: `${a.id} @ ${p.pool}`,
+        subtitle: 'Open Work Lens',
+        data: { pool: p.pool, agent: a.id, session: p.session },
+      });
+    });
+  });
+  out.push({ type: 'action', label: 'Open audit', subtitle: 'Audit log modal', data: { fn: 'audit' } });
+  out.push({ type: 'action', label: 'Send message', subtitle: 'Open send modal for selected pool', data: { fn: 'send' } });
+  out.push({ type: 'action', label: 'Toggle sound',         subtitle: 'Notification sound on/off', data: { fn: 'toggleSound' } });
+  out.push({ type: 'action', label: 'Toggle notifications', subtitle: 'Browser notifications on/off', data: { fn: 'toggleNotif' } });
+  out.push({ type: 'action', label: 'Reload',               subtitle: 'Reload dashboard', data: { fn: 'reload' } });
+  (pools || []).forEach(p => {
+    (p.agents || []).forEach(a => {
+      if (!a || !a.id) return;
+      out.push({
+        type: 'action',
+        label: `Restart agent ${a.id}`,
+        subtitle: `in ${p.pool}`,
+        data: { fn: 'restartAgent', session: p.session, pool: p.pool, agent: a.id },
+      });
+      out.push({
+        type: 'action',
+        label: `Lens ${a.id}`,
+        subtitle: `Work Lens drawer for ${a.id} @ ${p.pool}`,
+        data: { fn: 'lens', pool: p.pool, agent: a.id },
+      });
+    });
+  });
+  const msgs = (allMessages || []).slice(-30);
+  msgs.forEach((m, i) => {
+    const body = (m.text || m.message || m.body || '').replace(/\s+/g, ' ').trim();
+    if (!body) return;
+    out.push({
+      type: 'message',
+      label: `${m.from || '?'} → ${m.to || '?'}: ${body.slice(0, 80)}${body.length > 80 ? '…' : ''}`,
+      subtitle: `${m.pool || ''} · ${m.time || ''}`,
+      data: { msgIdx: (allMessages.length - msgs.length) + i },
+    });
+  });
+  return out;
+}
+
+function cmdkScore(needle, hay) {
+  if (!needle) return 0.001;
+  const tokens = needle.toLowerCase().split(/\s+/).filter(Boolean);
+  const lower = (hay || '').toLowerCase();
+  if (!lower) return 0;
+  let score = 0;
+  for (const tok of tokens) {
+    const pos = lower.indexOf(tok);
+    if (pos < 0) return 0;
+    score += (1 / (pos + 1)) + (tok.length / lower.length);
+  }
+  return score;
+}
+
+function highlightMatches(hay, needle) {
+  const text = String(hay == null ? '' : hay);
+  if (!needle) return _cmdkEscape(text);
+  const lower = text.toLowerCase();
+  const tokens = needle.toLowerCase().split(/\s+/).filter(Boolean);
+  const ranges = [];
+  tokens.forEach(t => {
+    let from = 0;
+    while (true) {
+      const idx = lower.indexOf(t, from);
+      if (idx < 0) break;
+      ranges.push([idx, idx + t.length]);
+      from = idx + t.length;
+    }
+  });
+  if (!ranges.length) return _cmdkEscape(text);
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const r of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([r[0], r[1]]);
+  }
+  let html = '';
+  let pos = 0;
+  for (const [a, b] of merged) {
+    html += _cmdkEscape(text.slice(pos, a));
+    html += '<span class="cmdk-match">' + _cmdkEscape(text.slice(a, b)) + '</span>';
+    pos = b;
+  }
+  html += _cmdkEscape(text.slice(pos));
+  return html;
+}
+
+function renderCmdkResults() {
+  if (!_cmdk.root) return;
+  const input = _cmdk.root.querySelector('#cmdk-input');
+  const list = _cmdk.root.querySelector('#cmdk-list');
+  const q = (input.value || '').trim();
+  const all = buildCmdkEntries();
+  let filtered;
+  if (!q) {
+    filtered = all.slice(0, 20);
+  } else {
+    const scored = [];
+    for (const e of all) {
+      const meta = CMDK_TYPE_META[e.type];
+      const base = cmdkScore(q, `${e.label} ${e.subtitle || ''}`);
+      if (base <= 0) continue;
+      scored.push({ e, s: base * (meta ? meta.weight : 1) });
+    }
+    scored.sort((a, b) => b.s - a.s);
+    filtered = scored.slice(0, 50).map(x => x.e);
+  }
+  _cmdk.filtered = filtered;
+  if (_cmdk.selectedIdx >= filtered.length) _cmdk.selectedIdx = 0;
+  if (!filtered.length) {
+    list.innerHTML = '<div class="cmdk-empty">No matches</div>';
+    return;
+  }
+  list.innerHTML = filtered.map((e, i) => {
+    const meta = CMDK_TYPE_META[e.type] || { tag: '?', cls: '' };
+    const active = i === _cmdk.selectedIdx ? ' active' : '';
+    return `
+      <div class="cmdk-row${active}" data-idx="${i}">
+        <span class="cmdk-tag ${meta.cls}">${esc(meta.tag)}</span>
+        <span class="cmdk-label">
+          <div class="cmdk-title">${highlightMatches(e.label, q)}</div>
+          <div class="cmdk-subtitle">${highlightMatches(e.subtitle || '', q)}</div>
+        </span>
+      </div>
+    `;
+  }).join('');
+  const activeEl = list.querySelector('.cmdk-row.active');
+  if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+}
+
+function onCmdkKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); closeCmdk(); return; }
+  if (e.key === 'Enter')  { e.preventDefault(); runCmdkSelected(); return; }
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    _cmdk.selectedIdx = Math.min(_cmdk.filtered.length - 1, _cmdk.selectedIdx + 1);
+    renderCmdkResults();
+    return;
+  }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    _cmdk.selectedIdx = Math.max(0, _cmdk.selectedIdx - 1);
+    renderCmdkResults();
+    return;
+  }
+  if (e.key === 'Home') {
+    e.preventDefault();
+    _cmdk.selectedIdx = 0;
+    renderCmdkResults();
+    return;
+  }
+  if (e.key === 'End') {
+    e.preventDefault();
+    _cmdk.selectedIdx = Math.max(0, _cmdk.filtered.length - 1);
+    renderCmdkResults();
+    return;
+  }
+  if (e.key === 'Tab') { e.preventDefault(); return; }
+}
+
+function flashMessageRow(msgIdx) {
+  const items = document.querySelectorAll('#msg-container .msg-item');
+  if (!items.length) return;
+  // The msg-container shows allMessages-derived list; map absolute index to
+  // currently-visible row by matching the data-idx attribute when present,
+  // otherwise fall back to count from the end.
+  let target = null;
+  for (const el of items) {
+    const idx = parseInt(el.dataset.idx, 10);
+    if (!isNaN(idx) && idx === msgIdx) { target = el; break; }
+  }
+  if (!target && items[items.length - 1]) {
+    target = items[Math.max(0, items.length - 1 - ((allMessages.length - 1) - msgIdx))];
+  }
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target.classList.remove('cmdk-flash');
+  // Force reflow so the animation restarts even if the class lingers.
+  void target.offsetWidth;
+  target.classList.add('cmdk-flash');
+  setTimeout(() => target.classList.remove('cmdk-flash'), 2200);
+}
+
+function runCmdkSelected() {
+  const e = _cmdk.filtered[_cmdk.selectedIdx];
+  if (!e) return;
+  try {
+    if (e.type === 'pool') {
+      selectPool(e.data.pool, e.data.session);
+    } else if (e.type === 'agent') {
+      selectPool(e.data.pool, e.data.session);
+      openWorkLens(e.data.pool, e.data.agent);
+    } else if (e.type === 'action') {
+      const d = e.data || {};
+      if (d.fn === 'audit') openAuditModal();
+      else if (d.fn === 'send') {
+        if (selectedPool) openSendModal(selectedPool);
+        else toast('Select a pool first', 'error');
+      } else if (d.fn === 'toggleSound') toggleSound();
+      else if (d.fn === 'toggleNotif') toggleNotifications();
+      else if (d.fn === 'reload') { location.reload(); return; }
+      else if (d.fn === 'restartAgent') doRestartAgent(d.session, d.pool, d.agent);
+      else if (d.fn === 'lens') openWorkLens(d.pool, d.agent);
+    } else if (e.type === 'message') {
+      closeCmdk();
+      flashMessageRow(e.data.msgIdx);
+      return;
+    }
+  } catch (err) {
+    toast('Action failed: ' + (err.message || err), 'error');
+  }
+  closeCmdk();
+}
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+    const t = e.target;
+    const inEditable = t && (
+      t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable
+    );
+    if (inEditable && !_cmdk.open) return;
+    e.preventDefault();
+    if (_cmdk.open) closeCmdk(); else openCmdk();
+  }
+});
+
 init();
