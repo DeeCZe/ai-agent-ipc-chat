@@ -10,11 +10,23 @@
   } catch (e) { /* localStorage may be unavailable */ }
 })();
 
+function _setThemeGlyph() {
+  const btn = document.getElementById('theme-btn');
+  if (!btn) return;
+  const isLight = document.documentElement.dataset.theme === 'light';
+  // ☾ = "you're in dark, click for light"; ☼ = "you're in light, click for dark".
+  btn.textContent = isLight ? '☼' : '☾';
+  btn.title = isLight
+    ? 'Theme: light — click for dark'
+    : 'Theme: dark — click for light';
+}
+
 function toggleTheme() {
   const cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
   const next = cur === 'light' ? 'dark' : 'light';
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem('dashboard_theme', next); } catch (e) {}
+  _setThemeGlyph();
   if (typeof toast === 'function') toast('Theme: ' + next, 'success');
 }
 
@@ -2918,6 +2930,8 @@ function init() {
   if (sndBtn) sndBtn.classList.toggle('active', soundEnabled);
   const ntfBtn = document.getElementById('notif-toggle');
   if (ntfBtn) ntfBtn.classList.toggle('active', notifEnabled);
+  // Theme glyph matches the restored data-theme on first paint.
+  _setThemeGlyph();
 
   // Restore density (F02)
   applyDensity();
