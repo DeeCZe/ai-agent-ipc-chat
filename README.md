@@ -180,6 +180,19 @@ pool-test --name <pool> # Manual smoke check for a running pool
 
 There is no automated test harness for the bash scripts; use `pool-test` after changes.
 
+### Dashboard (Python) tests
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dashboard.txt
+python -m pytest -q dashboard
+```
+
+`requirements-dashboard.txt` pins the Flask + flask-sock + pytest versions needed
+to run the dashboard test suite. Use a local virtualenv (`.venv/`) — the repo
+`.gitignore` keeps it out of git.
+
 ## License
 
 MIT (LICENSE file pending).

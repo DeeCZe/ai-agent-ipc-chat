@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- `requirements-dashboard.txt` pins the Python dependencies needed to run the dashboard test suite (`flask>=3.0,<4`, `flask-sock>=0.7,<1`, `pytest>=8,<9`). README and `docs/OPERATIONS.md` now document the local virtualenv + `python -m pytest -q dashboard` workflow; `.venv/` and `venv/` added to `.gitignore`. Implements Task 1 of `docs/plans/2026-05-13-control-plane-hardening.md`.
+
 ### Documentation
 - Added `docs/plans/2026-05-13-control-plane-hardening.md`, a CC-ready implementation plan for dependency manifests, safe script upgrades, dashboard status detection, subprocess hardening, `pool-doctor`, and upgrade-status UX.
 - Added `docs/qa/2026-05-13-dashboard-dogfood.md`, a browser-based dashboard QA report covering terminal pane mapping, audit modal overflow, status detection, hidden modal accessibility, and suggested UX/control-plane features.

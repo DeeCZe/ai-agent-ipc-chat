@@ -3,6 +3,10 @@ __pycache__/
 *.pyc
 *.pyo
 
+# Local virtualenvs
+.venv/
+venv/
+
 # IPC runtime data (per-pool, regenerated)
 ipc/
 .lock

@@ -38,6 +38,21 @@ which flock                       # flock (required)
 node -v                           # v22.x+ (pool-node only)
 ```
 
+### Dashboard test dependencies (Python)
+
+The Flask dashboard ships with a pytest suite in `dashboard/`. Dependencies are
+pinned in `requirements-dashboard.txt`. Use a local virtualenv:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dashboard.txt
+python -m pytest -q dashboard
+```
+
+`requirements-dashboard.txt` pins `flask`, `flask-sock`, and `pytest`. The
+`.venv/` directory is gitignored.
+
 ---
 
 ## 2. Installation
