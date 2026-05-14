@@ -54,6 +54,23 @@ is_running() {
     return 1
 }
 
+# Fallback: find dashboard PIDs by matching the server.py command line.
+# Used when PID file is missing or stale (e.g. dashboard started by hand).
+find_dashboard_pids() {
+    pgrep -f "python3? .*dashboard/server\.py" 2>/dev/null || true
+}
+
+# Fallback: PID listening on the configured PORT.
+find_port_pid() {
+    if command -v ss >/dev/null 2>&1; then
+        ss -ltnp 2>/dev/null \
+            | awk -v p=":$PORT" '$4 ~ p { print $0 }' \
+            | grep -oE 'pid=[0-9]+' \
+            | head -1 \
+            | sed 's/pid=//'
+    fi
+}
+
 # Parse args
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -84,7 +101,17 @@ while [[ $# -gt 0 ]]; do
                 rm -f "$PID_FILE"
                 echo -e "${GREEN}Dashboard stopped${NC} (PID $pid)"
             else
-                echo -e "${YELLOW}Dashboard is not running${NC}"
+                # PID file absent — try matching by command line, but stay
+                # conservative: only act on dashboard/server.py matches.
+                fb=$(find_dashboard_pids)
+                if [[ -n "$fb" ]]; then
+                    echo -e "${YELLOW}PID file missing; matched dashboard process(es) via pgrep: $fb${NC}"
+                    # shellcheck disable=SC2086
+                    kill $fb 2>/dev/null || true
+                    echo -e "${GREEN}Dashboard stopped${NC} (PID(s) $fb)"
+                else
+                    echo -e "${YELLOW}Dashboard is not running${NC}"
+                fi
             fi
             exit 0
             ;;
@@ -94,7 +121,22 @@ while [[ $# -gt 0 ]]; do
                 echo -e "  URL: http://localhost:$PORT"
                 echo -e "  Log: $LOG_FILE"
             else
-                echo -e "${RED}Dashboard is not running${NC}"
+                fb=$(find_dashboard_pids)
+                port_pid=""
+                if [[ -z "$fb" ]]; then
+                    port_pid=$(find_port_pid)
+                fi
+                if [[ -n "$fb" ]]; then
+                    echo -e "${GREEN}Dashboard running${NC} — PID $fb, port $PORT"
+                    echo -e "  URL: http://localhost:$PORT"
+                    echo -e "  ${YELLOW}warning: PID file missing/stale at $PID_FILE${NC}"
+                elif [[ -n "$port_pid" ]]; then
+                    echo -e "${GREEN}Dashboard running${NC} — PID $port_pid (port match), port $PORT"
+                    echo -e "  URL: http://localhost:$PORT"
+                    echo -e "  ${YELLOW}warning: PID file missing/stale at $PID_FILE; process matched by listening port only${NC}"
+                else
+                    echo -e "${RED}Dashboard is not running${NC}"
+                fi
             fi
             exit 0
             ;;
