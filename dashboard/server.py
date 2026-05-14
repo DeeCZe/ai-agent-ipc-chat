@@ -900,21 +900,31 @@ def add_agent_to_pool(session, agent_id, agent_type):
             launch = "claude --dangerously-skip-permissions"
         elif agent_type == "codex":
             launch = "codex --yolo"
+        elif agent_type == "gemini":
+            launch = "gemini --yolo"
         else:
             launch = agent_type
         pool_name = session.replace("pool-", "")
         ipc_dir = find_pool_ipc_dir(pool_name)
-        env_cmd = f"export POOL_NAME={pool_name} && export POOL_AGENT_ID={agent_id} && export POOL_IPC_DIR={ipc_dir}"
+        env_cmd = (
+            f"export PATH=$HOME/.local/bin:$HOME/bin:$PATH"
+            f" && export POOL_NAME={pool_name}"
+            f" && export POOL_AGENT_ID={agent_id}"
+            f" && export POOL_ADMIN_ID={agent_id}"
+            f" && export POOL_IPC_DIR={ipc_dir}"
+        )
         subprocess.run(
             ["tmux", "send-keys", "-t", pane_ref, f"{env_cmd} && {launch}", "Enter"],
             timeout=5, capture_output=True
         )
         # Update registry (per-pool preferred, legacy fallback)
+        existing_ids = []
         if ipc_dir:
             reg_path = resolve_registry_path(ipc_dir, pool_name)
             if reg_path and os.path.isfile(reg_path):
                 with open(reg_path) as f:
                     reg = json.load(f)
+                existing_ids = [a.get("id") for a in (reg.get("agents") or []) if a.get("id") and a.get("id") != agent_id]
                 agent_entry = {"id": agent_id, "type": agent_type, "pane": pane_ref}
                 pane_session = pane_ref.split(":", 1)[0] if ":" in pane_ref else ""
                 if pane_session:
@@ -922,6 +932,48 @@ def add_agent_to_pool(session, agent_id, agent_type):
                 reg["agents"].append(agent_entry)
                 with open(reg_path, "w") as f:
                     json.dump(reg, f, indent=2)
+        # Handshake: seed inbox for new agent and ping every existing agent so
+        # they know who joined. Touch the new agent's inbox so ipc-read works
+        # immediately. Run in a background thread so the HTTP response isn't
+        # delayed by ~10s of agent startup wait.
+        if ipc_dir:
+            def _do_handshake():
+                try:
+                    inbox = os.path.join(ipc_dir, f"inbox-{agent_id}.jsonl")
+                    open(inbox, "a").close()
+                    intro = (
+                        f"Ahoj {agent_id}! Byl jsi pridan do poolu '{pool_name}' v session {session}. "
+                        f"Pracujici agenti v poolu: {', '.join(existing_ids) or '(none)'}. "
+                        f"Posli zpravu: ipc-ping <id> \"...\". Precti inbox: ipc-read {agent_id}. "
+                        f"Broadcast: pool-msg ALL \"...\" --from {agent_id}."
+                    )
+                    env = _spawn_env()
+                    env["POOL_NAME"] = pool_name
+                    env["POOL_IPC_DIR"] = ipc_dir
+                    env["POOL_AGENT_ID"] = "SYSTEM"
+                    env["POOL_ADMIN_ID"] = "SYSTEM"
+                    subprocess.run(
+                        ["ipc-send", "SYSTEM", agent_id, "message", intro],
+                        env=env, timeout=10, capture_output=True,
+                    )
+                    join_msg = f"{agent_id}: Ahoj, prave jsem byl pridan do poolu '{pool_name}'. Posli mi ping s aktualnim statusem nebo mi zadej task."
+                    env_a = dict(env)
+                    env_a["POOL_AGENT_ID"] = agent_id
+                    env_a["POOL_ADMIN_ID"] = agent_id
+                    for other in existing_ids:
+                        subprocess.run(
+                            ["ipc-ping", other, join_msg],
+                            env=env_a, timeout=10, capture_output=True,
+                        )
+                    env_sys = dict(env)
+                    subprocess.run(
+                        ["pool-msg", "ALL", f"[system] agent '{agent_id}' ({agent_type}) joined pool '{pool_name}' in {pane_ref}",
+                         "--from", "SYSTEM", "--priority", "high"],
+                        env=env_sys, timeout=10, capture_output=True,
+                    )
+                except Exception:
+                    pass
+            threading.Thread(target=_do_handshake, daemon=True).start()
         return True
     except Exception:
         return False
