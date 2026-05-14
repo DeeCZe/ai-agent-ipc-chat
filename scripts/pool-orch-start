@@ -139,6 +139,20 @@ fi
 
 IPC_DIR="${IPC_DIR_ARG:-${POOL_IPC_DIR:-$PROJECT_DIR/ipc}}"
 
+# Multi-pool isolation (mirrors pool-auto-start). If another pool already
+# lives in the default IPC dir, switch to a per-pool subdirectory so the
+# orch session writes its inbox/registry into the same per-pool dir that
+# pool-auto-start chose for the worker session.
+if [[ -z "${IPC_DIR_ARG}" && -z "${POOL_IPC_DIR:-}" ]]; then
+    PARENT_IPC="$PROJECT_DIR/ipc"
+    if [[ -d "$PARENT_IPC" ]]; then
+        OTHER_POOLS=$(find "$PARENT_IPC" -maxdepth 1 -name 'pool-*.json' ! -name "pool-${POOL_NAME}.json" 2>/dev/null | head -1)
+        if [[ -n "$OTHER_POOLS" ]]; then
+            IPC_DIR="$PARENT_IPC/$POOL_NAME"
+        fi
+    fi
+fi
+
 if [[ ! -d "$IPC_DIR" ]]; then
     if (( DRY_RUN )); then
         echo "[dry-run] would mkdir -p $IPC_DIR/archive $IPC_DIR/logs"
@@ -230,9 +244,59 @@ with open(reg_path, "w") as f:
 PYEOF
 fi
 
+# Discover worker agents from registry so the handshake reaches them all.
+WORKER_IDS=""
+if [[ -f "$REG" ]] && command -v python3 &>/dev/null; then
+    WORKER_IDS=$(REG_PATH="$REG" ORCH_ID="$ORCH_ID" python3 - <<'PYEOF' 2>/dev/null || true
+import json, os
+try:
+    with open(os.environ["REG_PATH"]) as f:
+        r = json.load(f)
+except Exception:
+    raise SystemExit(0)
+orch = os.environ["ORCH_ID"]
+ids = [a.get("id", "") for a in (r.get("agents") or []) if a.get("id") and a.get("id") != orch]
+print(" ".join(ids))
+PYEOF
+)
+fi
+
+# Seed ORCH's own inbox with an intro message so it knows its role on first
+# `ipc-read ORCH`. Without this seed the orchestrator session starts blank
+# and the operator has to send a sprint brief immediately for ORCH to know
+# what it is supposed to do.
+if command -v ipc-send &>/dev/null; then
+    workers_disp="$WORKER_IDS"
+    [[ -z "$workers_disp" ]] && workers_disp="(none registered yet)"
+    intro="Ahoj ${ORCH_ID}! Jsi orchestrator poolu '${POOL_NAME}' v session ${ORCH_SESSION}. \
+Worker agents v poolu: ${workers_disp}. \
+Pouzij 'ipc-ping <id> \"zprava\"' pro delegaci, 'pool-msg ALL \"...\" --from ${ORCH_ID}' pro broadcast, \
+'ipc-read ${ORCH_ID}' pro inbox. Cekej sprint brief z dashboardu (POST /api/pool/${POOL_NAME}/brief) \
+nebo zacni tim, ze se predstavis workerum."
+    POOL_NAME="$POOL_NAME" POOL_IPC_DIR="$IPC_DIR" POOL_AGENT_ID="SYSTEM" POOL_ADMIN_ID="SYSTEM" \
+        ipc-send SYSTEM "$ORCH_ID" message "$intro" >/dev/null 2>&1 || true
+fi
+
+# Send handshake ping from ORCH to each worker so workers know who joined.
+if [[ -n "$WORKER_IDS" ]] && command -v ipc-ping &>/dev/null; then
+    handshake_msg="${ORCH_ID}: Ahoj, jsem orchestrator v session ${ORCH_SESSION}. Cekam na sprint brief od operatora; mezitim mi pingni statusy aktualnich tasku."
+    for wid in $WORKER_IDS; do
+        POOL_NAME="$POOL_NAME" POOL_IPC_DIR="$IPC_DIR" POOL_AGENT_ID="$ORCH_ID" POOL_ADMIN_ID="$ORCH_ID" \
+            ipc-ping "$wid" "$handshake_msg" >/dev/null 2>&1 || true
+    done
+fi
+
+# Announce ORCH on admin chat so the human + UI feeds see the join event.
+if command -v pool-msg &>/dev/null; then
+    POOL_NAME="$POOL_NAME" POOL_IPC_DIR="$IPC_DIR" \
+        pool-msg ALL "[system] ORCH agent '${ORCH_ID}' joined pool '${POOL_NAME}' in ${ORCH_SESSION}:1.1" \
+        --from SYSTEM --priority high >/dev/null 2>&1 || true
+fi
+
 # Emit machine-readable result line for callers (dashboard) to parse.
 echo "ORCH_PANE=$ORCH_SESSION:1.1"
 echo "ORCH_SESSION=$ORCH_SESSION"
 echo "ORCH_ID=$ORCH_ID"
 echo "ORCH_TYPE=$ORCH_TYPE"
 echo "ORCH_INBOX=$ORCH_INBOX"
+echo "WORKER_IDS=$WORKER_IDS"

@@ -762,11 +762,18 @@ def send_message(pool_name, target, message, sender="DASHBOARD"):
 
 
 def _spawn_env():
-    """Env for pool-auto-start / pool-orch-start subprocesses. Strips TMUX
-    so the child can create a new session without tripping the "don't run
-    inside tmux" guard inherited from the dashboard's launching shell."""
+    """Env for pool-auto-start / pool-orch-start subprocesses.
+
+    - Strips TMUX/TMUX_PANE so the child can create a new session without
+      tripping the "don't run inside tmux" guard inherited from the
+      dashboard's launching shell.
+    - Strips POOL_IPC_DIR / POOL_NAME / POOL_AGENT_ID / POOL_ADMIN_ID so
+      pool-auto-start and pool-orch-start re-derive the per-pool IPC dir
+      from the target project directory + pool name (their built-in
+      multi-pool isolation logic). Inheriting the dashboard's own pool
+      env routes the new pool's inbox into the dashboard's IPC dir."""
     env = os.environ.copy()
-    for key in ("TMUX", "TMUX_PANE"):
+    for key in ("TMUX", "TMUX_PANE", "POOL_IPC_DIR", "POOL_NAME", "POOL_AGENT_ID", "POOL_ADMIN_ID"):
         env.pop(key, None)
     return env
 
