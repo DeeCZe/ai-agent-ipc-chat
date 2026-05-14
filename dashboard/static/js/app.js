@@ -2690,7 +2690,10 @@ async function doCreatePool() {
       closeAllModals();
       toast('Pool "' + name + '" created', 'success');
     } else {
-      toast('Failed: ' + (data.error || 'unknown error'), 'error');
+      const parts = ['Failed: ' + (data.error || 'unknown error')];
+      if (data.hint) parts.push(data.hint);
+      else if (data.regex) parts.push('expected ' + data.regex);
+      toast(parts.join(' — '), 'error');
     }
   } catch(err) {
     if (err.message !== 'Unauthorized') toast('Error: ' + err.message, 'error');
