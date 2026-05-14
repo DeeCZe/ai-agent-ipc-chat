@@ -761,10 +761,33 @@ def send_message(pool_name, target, message, sender="DASHBOARD"):
     return ok
 
 
+def _spawn_env():
+    """Env for pool-auto-start / pool-orch-start subprocesses. Strips TMUX
+    so the child can create a new session without tripping the "don't run
+    inside tmux" guard inherited from the dashboard's launching shell."""
+    env = os.environ.copy()
+    for key in ("TMUX", "TMUX_PANE"):
+        env.pop(key, None)
+    return env
+
+
+def _spawn_log(prefix, name):
+    """Per-pool subprocess log file. Each pool launch gets its own file so
+    operators can grep dashboard-triggered failures without reading the
+    flask access log."""
+    log_root = "/tmp/pool-launch-logs"
+    try:
+        os.makedirs(log_root, exist_ok=True)
+        return os.path.join(log_root, f"{prefix}-{name}.log")
+    except OSError:
+        return os.devnull
+
+
 def start_pool(project_dir, name, agents_spec="CC:claude,CX:codex"):
     cmd = ["pool-auto-start", project_dir, "--name", name, "--agents", agents_spec]
     try:
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(_spawn_log("pool-start", name), "ab") as logf:
+            subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, env=_spawn_env())
         return True
     except OSError:
         return False
@@ -779,7 +802,8 @@ def start_pool_orch(project_dir, pool_name, orch_id="ORCH", orch_type="claude", 
         "--wait-for-primary", str(wait_primary),
     ]
     try:
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(_spawn_log("pool-orch-start", pool_name), "ab") as logf:
+            subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, env=_spawn_env())
         return True
     except OSError:
         return False
