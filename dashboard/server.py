@@ -1026,11 +1026,15 @@ def api_send():
 def api_pool_start():
     data = request.get_json(silent=True) or {}
     project_dir = data.get("project_dir", "")
-    name = data.get("name", "")
+    name = (data.get("name") or "").strip()
     agents = data.get("agents", "CC:claude,CX:codex")
     if not project_dir or not name:
         audit_write("dashboard.pool.start", name, success=False, error="missing project_dir or name")
         return jsonify({"error": "Missing project_dir or name"}), 400
+    if not POOL_NAME_RE.match(name):
+        audit_write("dashboard.pool.start", "", success=False, error="invalid pool name", extra={"name_len": len(name)})
+        return jsonify({"error": "invalid pool name", "regex": POOL_NAME_RE.pattern,
+                        "hint": "lowercase a-z start, then a-z 0-9 _ - up to 32 chars; no spaces"}), 400
     ok = start_pool(project_dir, name, agents)
     audit_write("dashboard.pool.start", name, success=ok, extra={"project_dir": project_dir, "agents": agents})
     return jsonify({"ok": ok})
@@ -2087,11 +2091,15 @@ def api_agent_restart():
 @app.route("/api/pool/restart", methods=["POST"])
 def api_pool_restart():
     data = request.get_json(silent=True) or {}
-    session = data.get("session", "")
-    pool_name = data.get("pool", session.replace("pool-", ""))
+    session = (data.get("session") or "").strip()
+    pool_name = (data.get("pool") or session.replace("pool-", "", 1) or "").strip()
     if not session:
         audit_write("dashboard.pool.restart", "", success=False, error="missing session")
         return jsonify({"error": "Missing session"}), 400
+    if pool_name and not POOL_NAME_RE.match(pool_name):
+        audit_write("dashboard.pool.restart", "", success=False, error="invalid pool name", extra={"name_len": len(pool_name)})
+        return jsonify({"error": "invalid pool name", "regex": POOL_NAME_RE.pattern,
+                        "hint": "lowercase a-z start, then a-z 0-9 _ - up to 32 chars; no spaces"}), 400
     ok = restart_pool(session, pool_name)
     audit_write("dashboard.pool.restart", pool_name, success=ok, extra={"session": session})
     return jsonify({"ok": ok})

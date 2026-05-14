@@ -58,6 +58,18 @@ if [[ -z "$POOL_NAME" ]]; then
     fi
 fi
 
+# Validate POOL_NAME before constructing tmux session / registry path.
+# Mirrors POOL_NAME_RE in dashboard/server.py: lowercase letter start, then
+# a-z 0-9 _ - up to 32 chars. Rejects spaces, uppercase, punctuation, leading
+# digits. Fail before tmux / IPC / registry side effects.
+POOL_NAME_RE='^[a-z][a-z0-9_-]{0,31}$'
+if ! [[ "$POOL_NAME" =~ $POOL_NAME_RE ]]; then
+    echo "pool-auto-start: invalid pool name: '${POOL_NAME}'" >&2
+    echo "  must match ${POOL_NAME_RE}" >&2
+    echo "  use lowercase a-z to start, then a-z 0-9 _ - up to 32 chars; no spaces" >&2
+    exit 2
+fi
+
 SESSION="pool-${POOL_NAME}"
 
 # Interactive: ask which agent type to launch in each of the two default panes
