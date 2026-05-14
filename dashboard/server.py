@@ -770,6 +770,21 @@ def start_pool(project_dir, name, agents_spec="CC:claude,CX:codex"):
         return False
 
 
+def start_pool_orch(project_dir, pool_name, orch_id="ORCH", orch_type="claude", wait_primary=30):
+    cmd = [
+        "pool-orch-start", project_dir,
+        "--pool-name", pool_name,
+        "--orch-id", orch_id,
+        "--orch-type", orch_type,
+        "--wait-for-primary", str(wait_primary),
+    ]
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except OSError:
+        return False
+
+
 def stop_pool(session):
     try:
         subprocess.run(["tmux", "kill-session", "-t", session], timeout=5, capture_output=True)
@@ -1248,10 +1263,25 @@ def api_pool_start_template():
     except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
         pass
     spec = POOL_TEMPLATES[template_id]
-    if spec.get("multi_session"):
-        audit_write("dashboard.template.start", name, success=False, error="multi_session not implemented", extra={"template": template_id})
-        return jsonify({"error": "template not implemented", "template": template_id, "hint": spec.get("note", "")}), 501
     agents_spec = data.get("agents_override") or spec["agents"]
+    if spec.get("multi_session"):
+        if not agents_spec:
+            audit_write("dashboard.template.start", name, success=False, error="agents_override required", extra={"template": template_id})
+            return jsonify({"error": "agents_override required for this template", "template": template_id, "hint": spec.get("note", "")}), 400
+        ok_worker = start_pool(project_dir, name, agents_spec)
+        if not ok_worker:
+            audit_write("dashboard.template.start", name, success=False, error="worker start failed", extra={"template": template_id})
+            return jsonify({"error": "worker start failed"}), 500
+        orch_id = (data.get("orch_id") or "ORCH").strip()
+        orch_type = (data.get("orch_type") or "claude").strip()
+        if orch_type not in ("claude", "codex", "gemini"):
+            return jsonify({"error": "invalid orch_type", "choices": ["claude", "codex", "gemini"]}), 400
+        ok_orch = start_pool_orch(project_dir, name, orch_id=orch_id, orch_type=orch_type)
+        orch_session = f"pool-{name}-orch"
+        audit_write("dashboard.template.start", name, success=ok_orch, extra={"template": template_id, "agents": agents_spec, "project_dir": project_dir, "orch_session": orch_session, "orch_id": orch_id})
+        if not ok_orch:
+            return jsonify({"error": "orch start failed", "session": session, "orch_session": orch_session}), 500
+        return jsonify({"ok": True, "pool": name, "session": session, "orch_session": orch_session, "agents": agents_spec, "orch_id": orch_id})
     ok = start_pool(project_dir, name, agents_spec)
     audit_write("dashboard.template.start", name, success=ok, extra={"template": template_id, "agents": agents_spec, "project_dir": project_dir})
     if not ok:

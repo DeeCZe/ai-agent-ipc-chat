@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# pool-orch-start — Start ORCH session for an existing pool
+#
+# Creates a second tmux session `pool-${POOL_NAME}-orch` with a single pane
+# running the orchestrator agent. Shares POOL_IPC_DIR with the primary
+# pool-${POOL_NAME} session so inboxes are unified.
+#
+# Does NOT write its own registry. The caller (dashboard or operator) is
+# responsible for updating pool-${POOL_NAME}.json to schema v2 with the
+# `sessions` field and the new ORCH entry in `agents`.
+#
+# Usage:
+#   pool-orch-start <project-dir> --pool-name <name> [options]
+#
+# Options:
+#   --pool-name <name>      Pool name (required)
+#   --orch-id <id>          Orchestrator agent ID (default: ORCH)
+#   --orch-type <type>      claude | codex | gemini (default: claude)
+#   --ipc-dir <dir>         IPC directory (default: $POOL_IPC_DIR or <project>/ipc)
+#   --wait-for-primary <s>  Wait up to N seconds for primary session to come up
+#                           (default: 0 — fail immediately if missing)
+#   --dry-run               Print actions without executing
+#   -h, --help              Show this help
+#
+# Exit codes:
+#   0  success
+#   1  generic error
+#   2  invalid pool name or arguments
+#   3  primary pool session not found
+#   4  orch session already running
+
+PROJECT_DIR=""
+POOL_NAME=""
+ORCH_ID="ORCH"
+ORCH_TYPE="claude"
+IPC_DIR_ARG=""
+WAIT_PRIMARY=0
+DRY_RUN=0
+
+usage() {
+    sed -n '4,30p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --pool-name)   POOL_NAME="$2"; shift 2 ;;
+        --orch-id)     ORCH_ID="$2"; shift 2 ;;
+        --orch-type)   ORCH_TYPE="$2"; shift 2 ;;
+        --ipc-dir)     IPC_DIR_ARG="$2"; shift 2 ;;
+        --wait-for-primary) WAIT_PRIMARY="$2"; shift 2 ;;
+        --dry-run)     DRY_RUN=1; shift ;;
+        -h|--help)     usage; exit 0 ;;
+        --*)
+            echo "pool-orch-start: unknown option: $1" >&2
+            exit 2
+            ;;
+        *)
+            if [[ -z "$PROJECT_DIR" ]]; then
+                PROJECT_DIR="$1"
+            else
+                echo "pool-orch-start: unexpected positional arg: $1" >&2
+                exit 2
+            fi
+            shift
+            ;;
+    esac
+done
+
+if [[ -z "$PROJECT_DIR" ]]; then
+    echo "pool-orch-start: project-dir is required" >&2
+    usage >&2
+    exit 2
+fi
+
+if [[ -z "$POOL_NAME" ]]; then
+    echo "pool-orch-start: --pool-name is required" >&2
+    exit 2
+fi
+
+POOL_NAME_RE='^[a-z][a-z0-9_-]{0,31}$'
+if ! [[ "$POOL_NAME" =~ $POOL_NAME_RE ]]; then
+    echo "pool-orch-start: invalid pool name: '${POOL_NAME}'" >&2
+    echo "  must match ${POOL_NAME_RE}" >&2
+    exit 2
+fi
+
+ORCH_ID_RE='^[A-Za-z][A-Za-z0-9_-]{0,31}$'
+if ! [[ "$ORCH_ID" =~ $ORCH_ID_RE ]]; then
+    echo "pool-orch-start: invalid orch id: '${ORCH_ID}'" >&2
+    exit 2
+fi
+
+case "$ORCH_TYPE" in
+    claude|codex|gemini) ;;
+    *)
+        echo "pool-orch-start: invalid --orch-type '${ORCH_TYPE}' (claude|codex|gemini)" >&2
+        exit 2
+        ;;
+esac
+
+if [[ ! -d "$PROJECT_DIR" ]]; then
+    echo "pool-orch-start: project-dir not found: $PROJECT_DIR" >&2
+    exit 2
+fi
+
+CLAUDE_MD="$PROJECT_DIR/CLAUDE.md"
+if [[ ! -s "$CLAUDE_MD" ]]; then
+    echo "pool-orch-start: missing or empty $CLAUDE_MD" >&2
+    exit 2
+fi
+
+PRIMARY_SESSION="pool-${POOL_NAME}"
+ORCH_SESSION="${PRIMARY_SESSION}-orch"
+
+if (( DRY_RUN == 0 )); then
+    if ! tmux has-session -t "$PRIMARY_SESSION" 2>/dev/null; then
+        if (( WAIT_PRIMARY > 0 )); then
+            elapsed=0
+            while (( elapsed < WAIT_PRIMARY )); do
+                sleep 1
+                elapsed=$(( elapsed + 1 ))
+                if tmux has-session -t "$PRIMARY_SESSION" 2>/dev/null; then
+                    break
+                fi
+            done
+        fi
+        if ! tmux has-session -t "$PRIMARY_SESSION" 2>/dev/null; then
+            echo "pool-orch-start: primary session '$PRIMARY_SESSION' not found — start it first (pool-auto-start)" >&2
+            exit 3
+        fi
+    fi
+    if tmux has-session -t "$ORCH_SESSION" 2>/dev/null; then
+        echo "pool-orch-start: orch session '$ORCH_SESSION' already exists" >&2
+        exit 4
+    fi
+fi
+
+IPC_DIR="${IPC_DIR_ARG:-${POOL_IPC_DIR:-$PROJECT_DIR/ipc}}"
+
+if [[ ! -d "$IPC_DIR" ]]; then
+    if (( DRY_RUN )); then
+        echo "[dry-run] would mkdir -p $IPC_DIR/archive $IPC_DIR/logs"
+    else
+        mkdir -p "$IPC_DIR/archive" "$IPC_DIR/logs"
+        touch "$IPC_DIR/admin-chat.log" "$IPC_DIR/acks.jsonl"
+    fi
+fi
+
+ORCH_INBOX="$IPC_DIR/inbox-${ORCH_ID}.jsonl"
+if (( DRY_RUN )); then
+    echo "[dry-run] would touch $ORCH_INBOX"
+else
+    touch "$ORCH_INBOX"
+fi
+
+case "$ORCH_TYPE" in
+    claude) LAUNCH_CMD="claude --dangerously-skip-permissions" ;;
+    codex)  LAUNCH_CMD="codex --yolo" ;;
+    gemini) LAUNCH_CMD="gemini --yolo" ;;
+esac
+
+ENV_EXPORTS="export PATH=\$HOME/.local/bin:\$HOME/bin:\$PATH"
+ENV_EXPORTS+=" && export POOL_NAME=\"${POOL_NAME}\""
+ENV_EXPORTS+=" && export POOL_AGENT_ID=\"${ORCH_ID}\""
+ENV_EXPORTS+=" && export POOL_ADMIN_ID=\"${ORCH_ID}\""
+ENV_EXPORTS+=" && export POOL_IPC_DIR=\"${IPC_DIR}\""
+
+if (( DRY_RUN )); then
+    echo "[dry-run] tmux new-session -d -s $ORCH_SESSION -n admin -e CLAUDECODE="
+    echo "[dry-run] tmux send-keys -t $ORCH_SESSION:1.1 'cd $PROJECT_DIR && $ENV_EXPORTS && $LAUNCH_CMD' Enter"
+    echo "[dry-run] orch_pane=$ORCH_SESSION:1.1"
+    echo "[dry-run] orch_inbox=$ORCH_INBOX"
+    exit 0
+fi
+
+tmux new-session -d -s "$ORCH_SESSION" -n admin -e CLAUDECODE=
+sleep 1
+tmux send-keys -t "$ORCH_SESSION:1.1" "cd $PROJECT_DIR && $ENV_EXPORTS && $LAUNCH_CMD" Enter
+
+WAIT=10
+[[ "$ORCH_TYPE" == "codex" ]] && WAIT=15
+[[ "$ORCH_TYPE" == "gemini" ]] && WAIT=12
+sleep "$WAIT"
+
+# Verify pane is running an agent
+PANE_CMD=$(tmux display-message -t "$ORCH_SESSION:1.1" -p '#{pane_current_command}' 2>/dev/null || echo "unknown")
+echo "pool-orch-start: ORCH started in $ORCH_SESSION:1.1 (cmd=$PANE_CMD)"
+
+# Patch primary pool registry to schema v2: add ORCH agent + sessions list.
+# Allows dashboard `_find_orch_pane()` and `normalize_registry()` to discover
+# the orch session without a second registry-write step in the dashboard.
+REG="$IPC_DIR/pool-${POOL_NAME}.json"
+if [[ -f "$REG" ]] && command -v python3 &>/dev/null; then
+    REG_PATH="$REG" \
+    ORCH_ID="$ORCH_ID" \
+    ORCH_TYPE="$ORCH_TYPE" \
+    ORCH_SESSION="$ORCH_SESSION" \
+    POOL_NAME="$POOL_NAME" \
+    python3 - <<'PYEOF' || true
+import json, os, sys
+reg_path = os.environ["REG_PATH"]
+orch_id = os.environ["ORCH_ID"]
+orch_type = os.environ["ORCH_TYPE"]
+orch_session = os.environ["ORCH_SESSION"]
+pool_name = os.environ["POOL_NAME"]
+try:
+    with open(reg_path) as f:
+        reg = json.load(f)
+except Exception:
+    sys.exit(0)
+primary = reg.get("session") or f"pool-{pool_name}"
+agents = reg.get("agents") or []
+if not any(a.get("id") == orch_id for a in agents):
+    agents.append({"id": orch_id, "type": orch_type, "pane": f"{orch_session}:1.1", "session": orch_session})
+for a in agents:
+    pane = a.get("pane") or ""
+    if "session" not in a and ":" in pane:
+        a["session"] = pane.split(":", 1)[0]
+sessions = [
+    {"name": primary, "role": "agents", "tmux": primary},
+    {"name": orch_session, "role": "orch", "tmux": orch_session},
+]
+reg["agents"] = agents
+reg["sessions"] = sessions
+reg["schema"] = 2
+with open(reg_path, "w") as f:
+    json.dump(reg, f, indent=2)
+PYEOF
+fi
+
+# Emit machine-readable result line for callers (dashboard) to parse.
+echo "ORCH_PANE=$ORCH_SESSION:1.1"
+echo "ORCH_SESSION=$ORCH_SESSION"
+echo "ORCH_ID=$ORCH_ID"
+echo "ORCH_TYPE=$ORCH_TYPE"
+echo "ORCH_INBOX=$ORCH_INBOX"

@@ -2571,10 +2571,99 @@ function updateComposer() {
 // ============================================================
 //  NEW POOL
 // ============================================================
+let _poolTemplates = null;
+let _selectedTemplate = 'pair';
+
+async function loadPoolTemplates() {
+  const wrap = document.getElementById('np-templates');
+  if (!wrap) return;
+  wrap.innerHTML = '<div style="font-size:11px;color:var(--text-muted)">Loading...</div>';
+  try {
+    const res = await apiFetch('/api/pool/templates');
+    const data = await res.json();
+    _poolTemplates = data.templates || [];
+  } catch(err) {
+    wrap.innerHTML = '<div style="font-size:11px;color:#e55">Failed to load templates</div>';
+    return;
+  }
+  renderPoolTemplates();
+}
+
+function renderPoolTemplates() {
+  const wrap = document.getElementById('np-templates');
+  if (!wrap || !_poolTemplates) return;
+  wrap.innerHTML = '';
+  _poolTemplates.forEach(t => {
+    const id = `np-tpl-${t.id}`;
+    const div = document.createElement('label');
+    div.className = 'np-template' + (t.id === _selectedTemplate ? ' active' : '');
+    div.innerHTML = `<input type="radio" name="np-template" id="${id}" value="${t.id}"${t.id === _selectedTemplate ? ' checked' : ''}><span>${t.label}</span>`;
+    div.addEventListener('click', () => selectPoolTemplate(t.id));
+    wrap.appendChild(div);
+  });
+  applyTemplateUI();
+}
+
+function selectPoolTemplate(id) {
+  _selectedTemplate = id;
+  document.querySelectorAll('#np-templates .np-template').forEach(el => {
+    const input = el.querySelector('input');
+    const match = input && input.value === id;
+    el.classList.toggle('active', match);
+    if (input) input.checked = match;
+  });
+  applyTemplateUI();
+}
+
+function applyTemplateUI() {
+  if (!_poolTemplates) return;
+  const tpl = _poolTemplates.find(t => t.id === _selectedTemplate);
+  if (!tpl) return;
+  const note = document.getElementById('np-template-note');
+  if (note) {
+    if (tpl.note) {
+      note.textContent = tpl.note;
+      note.style.display = '';
+    } else {
+      note.style.display = 'none';
+    }
+  }
+  const preview = document.getElementById('np-sessions-preview');
+  const orchFields = document.getElementById('np-orch-fields');
+  const name = document.getElementById('np-name').value.trim() || '<name>';
+  if (tpl.multi_session) {
+    if (preview) {
+      preview.textContent = `Sessions: pool-${name}, pool-${name}-orch`;
+      preview.style.display = '';
+    }
+    if (orchFields) orchFields.style.display = '';
+  } else {
+    if (preview) preview.style.display = 'none';
+    if (orchFields) orchFields.style.display = 'none';
+  }
+  if (tpl.agents) {
+    const agentsBox = document.getElementById('np-agents');
+    if (agentsBox && !agentsBox.dataset.userEdited) {
+      const rows = tpl.agents.split(',').map(s => s.trim()).filter(Boolean);
+      agentsBox.innerHTML = rows.map(spec => {
+        const [aid, atype] = spec.split(':');
+        const opts = ['claude', 'codex', 'gemini'].map(t =>
+          `<option value="${t}"${t === atype ? ' selected' : ''}>${t === 'claude' ? 'Claude Code' : t === 'codex' ? 'Codex CLI' : 'Gemini CLI'}</option>`
+        ).join('');
+        return `<div class="agent-row"><input type="text" value="${aid}"><select>${opts}</select><button class="remove-agent-row" onclick="removeAgentRow(this)" title="Remove">&times;</button></div>`;
+      }).join('');
+    }
+  }
+}
+
 function openNewPoolModal() {
   document.getElementById('np-project-dir').value = '';
   document.getElementById('np-name').value = '';
   document.getElementById('np-autocomplete').style.display = 'none';
+  _selectedTemplate = 'pair';
+  const agentsBox = document.getElementById('np-agents');
+  if (agentsBox) delete agentsBox.dataset.userEdited;
+  loadPoolTemplates();
   // Reset agents to default
   document.getElementById('np-agents').innerHTML = `
     <div class="agent-row">
@@ -2597,8 +2686,14 @@ function openNewPoolModal() {
   document.getElementById('np-project-dir').focus();
 }
 
+function markAgentsEdited() {
+  const box = document.getElementById('np-agents');
+  if (box) box.dataset.userEdited = '1';
+}
+
 function addAgentRow() {
   const container = document.getElementById('np-agents');
+  if (container) container.dataset.userEdited = '1';
   const row = document.createElement('div');
   row.className = 'agent-row';
   row.innerHTML = `
@@ -2615,6 +2710,7 @@ function removeAgentRow(btn) {
   const row = btn.parentElement;
   const container = row.parentElement;
   if (container.children.length > 1) {
+    container.dataset.userEdited = '1';
     row.remove();
   }
 }
@@ -2680,11 +2776,21 @@ async function doCreatePool() {
   btn.disabled = true;
 
   try {
-    const res = await apiPost('/api/pool/start', {
+    const template = _selectedTemplate || 'pair';
+    const payload = {
+      template: template,
       project_dir: projectDir,
       name: name,
-      agents: agents.join(',')
-    });
+      agents_override: agents.join(','),
+    };
+    const tpl = (_poolTemplates || []).find(t => t.id === template);
+    if (tpl && tpl.multi_session) {
+      const orchId = (document.getElementById('np-orch-id').value || 'ORCH').trim();
+      const orchType = (document.getElementById('np-orch-type').value || 'claude').trim();
+      payload.orch_id = orchId;
+      payload.orch_type = orchType;
+    }
+    const res = await apiPost('/api/pool/start-template', payload);
     const data = await res.json();
     if (res.ok && data.ok) {
       closeAllModals();

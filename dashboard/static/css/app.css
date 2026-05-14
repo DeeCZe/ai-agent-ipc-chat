@@ -1008,6 +1008,47 @@ body {
 }
 .add-agent-row-btn:hover { border-color: var(--accent); color: var(--accent); }
 
+/* Pool template selector (New Pool modal) */
+.np-templates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.np-template {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #333);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  background: var(--bg-secondary, transparent);
+  user-select: none;
+}
+.np-template.active {
+  border-color: var(--accent);
+  background: rgba(80, 160, 255, 0.08);
+}
+.np-template input[type="radio"] { margin: 0; }
+.np-template-note {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+  padding: 6px 8px;
+  border-left: 2px solid var(--accent);
+  margin-bottom: 8px;
+}
+.np-sessions-preview {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+  background: var(--bg-secondary, #1a1a1a);
+  padding: 6px 8px;
+  border-radius: 4px;
+  margin-bottom: 8px;
+  font-family: monospace;
+}
+
 /* Confirm dialog */
 .confirm-overlay {
   display: none;

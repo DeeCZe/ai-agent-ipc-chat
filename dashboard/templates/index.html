@@ -246,13 +246,17 @@
 <div class="modal-overlay" id="new-pool-modal">
   <div class="modal">
     <h3>Create New Pool</h3>
+    <label>Template</label>
+    <div id="np-templates" class="np-templates"></div>
+    <div id="np-template-note" class="np-template-note" style="display:none"></div>
+    <div id="np-sessions-preview" class="np-sessions-preview" style="display:none"></div>
     <label>Project Directory</label>
     <div style="position:relative">
       <input type="text" class="modal-input" id="np-project-dir" placeholder="/root/projekty/myapp" autocomplete="off" oninput="fetchProjectSuggestions(this.value)">
       <div class="autocomplete-list" id="np-autocomplete" style="display:none"></div>
     </div>
     <label>Pool Name</label>
-    <input type="text" class="modal-input" id="np-name" placeholder="myapp">
+    <input type="text" class="modal-input" id="np-name" placeholder="myapp" oninput="if(typeof applyTemplateUI==='function')applyTemplateUI()">
     <label>Agents</label>
     <div id="np-agents">
       <div class="agent-row">
@@ -273,6 +277,16 @@
       </div>
     </div>
     <button class="add-agent-row-btn" onclick="addAgentRow()">+ Add Agent</button>
+    <div id="np-orch-fields" style="display:none">
+      <label>Orchestrator ID</label>
+      <input type="text" class="modal-input" id="np-orch-id" value="ORCH" placeholder="ORCH">
+      <label>Orchestrator Type</label>
+      <select id="np-orch-type" class="modal-input">
+        <option value="claude">Claude Code</option>
+        <option value="codex">Codex CLI</option>
+        <option value="gemini">Gemini CLI</option>
+      </select>
+    </div>
     <div class="modal-actions">
       <button class="btn" onclick="closeAllModals()">Cancel</button>
       <button class="btn btn-primary" id="np-create-btn" onclick="doCreatePool()">Create Pool</button>

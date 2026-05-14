@@ -50,11 +50,47 @@ class PoolTemplateTest(unittest.TestCase):
         resp = self.client.post("/api/pool/start-template", headers=self.auth, json={"template": "solo", "project_dir": self.tmpdir, "name": "x"})
         self.assertEqual(resp.status_code, 422)
 
-    def test_orchestrated_not_implemented(self):
+    def test_orchestrated_starts(self):
         with patch.object(self.server.subprocess, "run") as mock_run:
             mock_run.return_value = MagicMock(returncode=1)
-            resp = self.client.post("/api/pool/start-template", headers=self.auth, json={"template": "orchestrated", "project_dir": self.tmpdir, "name": "test_orch"})
-        self.assertEqual(resp.status_code, 501)
+            with patch.object(self.server.subprocess, "Popen") as mock_popen:
+                resp = self.client.post("/api/pool/start-template", headers=self.auth, json={"template": "orchestrated", "project_dir": self.tmpdir, "name": "test_orch"})
+        self.assertEqual(resp.status_code, 200, resp.get_json())
+        body = resp.get_json()
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["session"], "pool-test_orch")
+        self.assertEqual(body["orch_session"], "pool-test_orch-orch")
+        self.assertEqual(body["orch_id"], "ORCH")
+        # both pool-auto-start (worker) and pool-orch-start (orch) invoked
+        popen_cmds = [list(call.args[0]) for call in mock_popen.call_args_list]
+        self.assertTrue(any(c[0] == "pool-auto-start" for c in popen_cmds))
+        self.assertTrue(any(c[0] == "pool-orch-start" for c in popen_cmds))
+
+    def test_swarm_requires_agents_override(self):
+        # swarm template has empty agents — without agents_override should 400
+        with patch.object(self.server.subprocess, "run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=1)
+            resp = self.client.post("/api/pool/start-template", headers=self.auth, json={"template": "swarm", "project_dir": self.tmpdir, "name": "test_swarm"})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_orchestrated_custom_orch_type(self):
+        with patch.object(self.server.subprocess, "run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=1)
+            with patch.object(self.server.subprocess, "Popen") as mock_popen:
+                resp = self.client.post("/api/pool/start-template", headers=self.auth, json={"template": "orchestrated", "project_dir": self.tmpdir, "name": "tco", "orch_type": "codex", "orch_id": "ORK"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertEqual(body["orch_id"], "ORK")
+        popen_cmds = [list(call.args[0]) for call in mock_popen.call_args_list]
+        orch_cmd = next(c for c in popen_cmds if c[0] == "pool-orch-start")
+        self.assertIn("codex", orch_cmd)
+        self.assertIn("ORK", orch_cmd)
+
+    def test_orchestrated_invalid_orch_type(self):
+        with patch.object(self.server.subprocess, "run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=1)
+            resp = self.client.post("/api/pool/start-template", headers=self.auth, json={"template": "orchestrated", "project_dir": self.tmpdir, "name": "tci", "orch_type": "bogus"})
+        self.assertEqual(resp.status_code, 400)
 
     def test_solo_starts(self):
         with patch.object(self.server.subprocess, "run") as mock_run:
