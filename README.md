@@ -74,6 +74,7 @@ pool-auto-start /proj --name dev --agents "architect:claude,impl:codex,reviewer:
 | `pool-test [--name N]` | 10-point health check on a pool |
 | `pool-watcher start\|stop\|status` | Background daemon, auto-handshake when both agents come up |
 | `pool-dashboard [--bg] [--port P] [--token T]` | Launch the web dashboard |
+| `pool-upgrade [--dry-run\|--apply] [--install-dir DIR] [--json]` | Diff / sync repo `scripts/` into `~/bin` with timestamped backup |
 
 ### Messaging
 

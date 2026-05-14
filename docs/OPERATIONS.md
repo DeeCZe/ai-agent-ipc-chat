@@ -720,6 +720,26 @@ rm -rf /path/to/agent/
 | `ipc-send` | Send structured JSONL message | `<FROM> <TO> <TYPE> "body"` |
 | `ipc-read` | Read and ACK agent inbox | `<CC\|CX> [--peek\|--count]` |
 | `chat-send` | Human operator shortcut for pool-msg | `<all\|a\|b> "msg" [high]` |
+| `pool-upgrade` | Diff / sync repo `scripts/` into install dir with backup | `--dry-run\|--apply`, `--install-dir DIR`, `--json` |
+
+### pool-upgrade
+
+`pool-upgrade` keeps the installed `~/bin/` scripts in sync with the repo
+`scripts/` directory. The default mode is `--dry-run` (read-only):
+
+```bash
+cd /path/to/agent
+./scripts/pool-upgrade --dry-run      # diff report, no writes
+./scripts/pool-upgrade --apply        # backup + copy changed scripts
+./scripts/pool-upgrade --json         # machine-readable report
+./scripts/pool-upgrade --install-dir /tmp/test --dry-run
+```
+
+`--apply` creates `${INSTALL_DIR}/.backup-agent-YYYYMMDD_HHMMSS/` and copies the
+existing installed version of every changed file there before overwriting. To
+roll back, copy the file out of that backup directory and `chmod +x` it.
+
+Pool runtime files (`ipc/`, logs, tmux sessions) are never touched.
 
 ---
 

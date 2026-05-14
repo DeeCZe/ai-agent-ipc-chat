@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# pool-upgrade — safely synchronize repo scripts into the installed bin dir.
+#
+# Default mode is --dry-run: compare every executable in scripts/ against the
+# installed copy in $HOME/bin (override with --install-dir) and report which
+# are missing / same / different. With --apply the script backs up the
+# existing installed copy of every changed file into a timestamped subdir
+# and copies the repo version in (chmod +x).
+#
+# Never touches pool runtime files (ipc/, logs, tmux). CLAUDE.md inside
+# scripts/ is skipped — it is local-only documentation.
+set -euo pipefail
+
+MODE="dry-run"
+INSTALL_DIR="${HOME}/bin"
+JSON=0
+
+usage() {
+  cat <<'USAGE'
+Usage: pool-upgrade [--dry-run|--apply] [--install-dir DIR] [--json]
+
+Modes:
+  --dry-run         Show diff between repo scripts/ and install dir (default).
+  --apply           Backup + copy changed scripts into install dir.
+
+Options:
+  --install-dir DIR Override the install directory (default: $HOME/bin).
+  --json            Emit machine-readable JSON instead of plain text.
+  -h, --help        Show this help.
+USAGE
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) MODE="dry-run"; shift ;;
+    --apply) MODE="apply"; shift ;;
+    --install-dir)
+      [[ -n "${2:-}" ]] || { echo "pool-upgrade: --install-dir requires a value" >&2; exit 2; }
+      INSTALL_DIR="$2"; shift 2 ;;
+    --json) JSON=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "pool-upgrade: unknown arg: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SRC_DIR="$REPO_ROOT/scripts"
+
+[[ -d "$SRC_DIR" ]] || { echo "pool-upgrade: source dir not found: $SRC_DIR" >&2; exit 1; }
+
+mkdir -p "$INSTALL_DIR"
+
+BACKUP_DIR="$INSTALL_DIR/.backup-agent-$(date +%Y%m%d_%H%M%S)"
+backup_created=0
+
+status_for() {
+  local src="$1" dst="$2"
+  if [[ ! -e "$dst" ]]; then
+    echo "missing"; return
+  fi
+  local a b
+  a=$(sha256sum "$src" | awk '{print $1}')
+  b=$(sha256sum "$dst" | awk '{print $1}')
+  if [[ "$a" == "$b" ]]; then
+    echo "same"
+  else
+    echo "different"
+  fi
+}
+
+declare -a NAMES STATUSES
+changed=0
+same=0
+missing=0
+
+for src in "$SRC_DIR"/*; do
+  [[ -f "$src" ]] || continue
+  name="$(basename "$src")"
+  [[ "$name" == "CLAUDE.md" ]] && continue
+  dst="$INSTALL_DIR/$name"
+  st="$(status_for "$src" "$dst")"
+  NAMES+=("$name")
+  STATUSES+=("$st")
+  case "$st" in
+    same) same=$((same + 1)) ;;
+    missing) missing=$((missing + 1)); changed=$((changed + 1)) ;;
+    different) changed=$((changed + 1)) ;;
+  esac
+  if [[ "$MODE" == "apply" && "$st" != "same" ]]; then
+    if [[ "$backup_created" -eq 0 ]]; then
+      mkdir -p "$BACKUP_DIR"
+      backup_created=1
+    fi
+    if [[ -e "$dst" ]]; then
+      cp -p "$dst" "$BACKUP_DIR/$name"
+    fi
+    cp "$src" "$dst"
+    chmod +x "$dst"
+  fi
+done
+
+if [[ "$JSON" -eq 1 ]]; then
+  printf '{\n  "install_dir": "%s",\n  "mode": "%s",\n  "summary": {"same": %d, "different": %d, "missing": %d, "changed": %d},\n  "scripts": [\n' \
+    "$INSTALL_DIR" "$MODE" "$same" "$((changed - missing))" "$missing" "$changed"
+  count=${#NAMES[@]}
+  for ((i = 0; i < count; i++)); do
+    sep=","
+    [[ "$i" -eq $((count - 1)) ]] && sep=""
+    printf '    {"name": "%s", "status": "%s"}%s\n' "${NAMES[$i]}" "${STATUSES[$i]}" "$sep"
+  done
+  printf '  ]'
+  if [[ "$MODE" == "apply" && "$backup_created" -eq 1 ]]; then
+    printf ',\n  "backup_dir": "%s"' "$BACKUP_DIR"
+  fi
+  printf '\n}\n'
+else
+  count=${#NAMES[@]}
+  for ((i = 0; i < count; i++)); do
+    printf '%-10s %s\n' "${STATUSES[$i]}" "${NAMES[$i]}"
+  done
+  echo "---"
+  echo "install_dir : $INSTALL_DIR"
+  echo "mode        : $MODE"
+  echo "same        : $same"
+  echo "different   : $((changed - missing))"
+  echo "missing     : $missing"
+  if [[ "$MODE" == "apply" && "$backup_created" -eq 1 ]]; then
+    echo "backup      : $BACKUP_DIR"
+  elif [[ "$MODE" == "apply" ]]; then
+    echo "backup      : (no changes — nothing backed up)"
+  fi
+fi
+
+exit 0
