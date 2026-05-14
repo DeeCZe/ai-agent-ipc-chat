@@ -193,6 +193,19 @@ python -m pytest -q dashboard
 to run the dashboard test suite. Use a local virtualenv (`.venv/`) — the repo
 `.gitignore` keeps it out of git.
 
+### Make targets
+
+The root `Makefile` exposes the common control-plane checks:
+
+```bash
+make help            # list available targets
+make test-dashboard  # python -m pytest -q dashboard
+make test-node       # cd node && npm test
+make test            # both of the above
+make doctor          # read-only local health checks (tools, pool-status, dashboard port)
+make install-local   # dry-run script sync into ~/bin (requires scripts/pool-upgrade)
+```
+
 ## License
 
 MIT (LICENSE file pending).
