@@ -1214,13 +1214,13 @@ POOL_TEMPLATES = {
         "label": "Orchestrated (ORCH + CC + CX, 2 sessions)",
         "agents": "CC:claude,CX:codex",
         "multi_session": True,
-        "note": "Vyzaduje pool-orch-start skript (out-of-scope tohoto buildu). Spust manualne dle spec sekce 4.5.",
+        "note": "Spousti pool-${name} (CC+CX worker) + pool-${name}-orch (ORCH). Po startu se registry povysi na schema v2.",
     },
     "swarm": {
         "label": "Swarm (1× ORCH + N× CC)",
         "agents": "",
         "multi_session": True,
-        "note": "Vyzaduje pool-orch-start + swarm_size argument. Out-of-scope tohoto buildu.",
+        "note": "Vyzaduje agents_override (napr. CC1:claude,CC2:claude,CC3:claude). ORCH se spousti automaticky v druhe session.",
     },
 }
 
