@@ -13,8 +13,9 @@ This repository contains documentation for setting up **IPC (Inter-Process Commu
 
 ```
 /root/projekty/agent/
-├── DUAL_AI_ADMIN_IPC_SETUP_GUIDE_CZ.md  # Complete setup guide (Czech)
-└── CLAUDE.md                            # This file
+├── README.md                            # Project overview and architecture
+├── CLAUDE.md                            # Claude Code instructions & environment variables
+└── ANTIGRAVITY.md                        # Antigravity agent rules & testing setup
 ```
 
 ## High-Level Architecture
@@ -366,10 +367,12 @@ git push origin main
 
 | File | Purpose |
 |------|---------|
-| `DUAL_AI_ADMIN_IPC_SETUP_GUIDE_CZ.md` | Complete setup guide (Czech) |
-| `docs/SKILLS.md` | pool-collab and lead-dev skill documentation |
-| `README.md` | Project overview and quick start |
-| `CHANGELOG.md` | Version history and changes |
+| [README.md](file:///root/projekty/agent/README.md) | Project overview and quick start |
+| [CHANGELOG.md](file:///root/projekty/agent/CHANGELOG.md) | Version history and changes |
+| [ANTIGRAVITY.md](file:///root/projekty/agent/ANTIGRAVITY.md) | Development rules & guidelines for the Antigravity agent |
+| [docs/DEVELOPMENT.md](file:///root/projekty/agent/docs/DEVELOPMENT.md) | Setup, conventions, and contributing guide |
+| [docs/OPERATIONS.md](file:///root/projekty/agent/docs/OPERATIONS.md) | Runbook and dashboard configuration |
 
 This IPC system is actively used in: `/root/projekty/creator` project
+
 

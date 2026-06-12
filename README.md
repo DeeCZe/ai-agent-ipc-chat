@@ -207,6 +207,14 @@ make doctor          # read-only local health checks (tools, pool-status, dashbo
 make install-local   # dry-run script sync into ~/bin (requires scripts/pool-upgrade)
 ```
 
+## Contributors
+
+- **Claude Code** (Anthropic) — Lead developer agent.
+- **Codex CLI** — Supporting developer agent.
+- **Antigravity** (Google DeepMind) — AI coding assistant, developer of the dashboard, control-plane features, and automation.
+- **domess** (Niksa) — Human architect and operator.
+
 ## License
 
 MIT (LICENSE file pending).
+
