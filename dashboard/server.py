@@ -734,10 +734,68 @@ def get_messages(ipc_dir, limit=50):
 
 # --- Actions ---
 
+AUTONOMY_LEVELS = {
+    "0": (
+        "ASK ALL",
+        "Confirm every action with the operator before executing. "
+        "Do not run any tool, edit any file, or send any IPC message without "
+        "an explicit go-ahead in this conversation. Treat the operator as "
+        "co-pilot for every step."
+    ),
+    "1": (
+        "ACK ONLY",
+        "Acknowledge tasks with a brief plan, but pause before any tool use, "
+        "file edit, or external action and wait for operator approval. "
+        "Read-only inspection is allowed."
+    ),
+    "2": (
+        "AUTO SAFE OPS",
+        "Run safe, reversible operations autonomously (reads, searches, "
+        "non-destructive edits in your working tree, local test runs). "
+        "Pause and ask before destructive or shared-state actions: "
+        "git push, force operations, deletes, deploys, sending messages "
+        "to other agents/humans, infra changes."
+    ),
+    "3": (
+        "FULL AUTO",
+        "Operate fully autonomously without asking for confirmation. "
+        "Make judgment calls yourself, execute tools, commit work, message "
+        "other agents, and continue until the task is complete or you hit "
+        "a hard blocker. Escalate ONLY for: irreversible destructive actions "
+        "outside the working tree, security incidents, or genuine ambiguity "
+        "about goals. Do not stop to summarise progress between steps."
+    ),
+}
+
+
+AUTONOMY_PATTERN = re.compile(r"^\s*AUTONOMY\s+([0-3])\s*$", re.IGNORECASE)
+
+
+def expand_autonomy(message):
+    """If `message` is a bare AUTONOMY <n> directive, expand it into a full
+    instruction so the receiving agent (CC, CX, or any LLM CLI) understands
+    the expected behavior without a side-channel skill/handler.
+    Returns the original message unchanged if no match."""
+    if not isinstance(message, str):
+        return message
+    m = AUTONOMY_PATTERN.match(message)
+    if not m:
+        return message
+    level = m.group(1)
+    name, behavior = AUTONOMY_LEVELS[level]
+    return (
+        f"AUTONOMY {level} ({name}) — operator directive from dashboard. "
+        f"From now on, follow this autonomy level until the operator changes it again. "
+        f"Behavior: {behavior} "
+        f"Acknowledge with a single short line (e.g. \"ACK autonomy {level}\") and then resume work."
+    )
+
+
 def send_message(pool_name, target, message, sender="DASHBOARD"):
     env = make_pool_env(pool_name)
     if not env:
         return False
+    message = expand_autonomy(message)
     ok = True
     agent_ids = find_pool_agents(pool_name) if target == "ALL" else [target]
     for agent_id in agent_ids:

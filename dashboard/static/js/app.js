@@ -1184,7 +1184,7 @@ async function onAutonomyChange(sel) {
   const pool = sel.dataset.pool;
   const agent = sel.dataset.agent;
   const level = sel.value;
-  const ok = await confirmDialog('Set ' + agent + '@' + pool + ' autonomy to ' + level + '?\nThis sends "AUTONOMY ' + level + '" to that agent.');
+  const ok = await confirmDialog('Set ' + agent + '@' + pool + ' autonomy to ' + level + '?\nDashboard expands "AUTONOMY ' + level + '" into a full behavior directive before sending.');
   if (!ok) {
     sel.value = loadAutonomyLevel(pool, agent);
     return;
