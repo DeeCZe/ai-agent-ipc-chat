@@ -32,7 +32,7 @@ Layers run independently. Local IPC works without the dashboard or gateway; the 
 ## Quick Start
 
 ```bash
-git clone ssh://git@tajny.domapp.tech:2222/domess/agent.git
+git clone https://github.com/DeeCZe/ai-agent-ipc-chat.git
 cd agent
 ./install.sh /path/to/your/project          # installs scripts to ~/bin, writes ~/.bashrc, sets up CLAUDE.md/AGENTS.md
 source ~/.bashrc
